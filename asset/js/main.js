@@ -240,9 +240,12 @@ $(document).on('click', 'a[href="#about"]', function(e) {
 	if (about) {
 		about.style.display = 'block';
 		// 首次打开时加载 CHANGELOG
-		if (!window._changelogLoaded) {
-			loadChangelogTimeline();
-			window._changelogLoaded = true;
+		if (!window._changelogLoaded && !window._changelogLoading) {
+			window._changelogLoading = true;
+			loadChangelogTimeline().then(function (ok) {
+				window._changelogLoading = false;
+				if (ok) window._changelogLoaded = true;
+			});
 		}
 	}
 });
@@ -253,12 +256,12 @@ $(document).on('click', '#about', function(e) {
 // 加载 CHANGELOG 渲染为时间线
 async function loadChangelogTimeline() {
 	try {
-		const res = await fetch('./CHANGELOG');
-		if (!res.ok) return;
+		const res = await fetch('./CHANGELOG?_t=' + Date.now());
+		if (!res.ok) throw new Error('CHANGELOG HTTP ' + res.status);
 		const text = await res.text();
 		const entries = parseChangelog(text);
 		const container = document.getElementById('changelog-timeline');
-		if (!container || !entries.length) return;
+		if (!container || !entries.length) throw new Error('CHANGELOG 内容为空');
 		container.innerHTML = entries.map((entry, i) => {
 			const isLast = i === entries.length - 1;
 			const dotColor = entry.type === '新增' ? '#22c55e' : entry.type === '修复' ? '#ef4444' : '#faab41';
@@ -286,8 +289,12 @@ async function loadChangelogTimeline() {
 					</div>
 				</div>`;
 		}).join('');
+		return true;
 	} catch (e) {
 		console.error('加载更新日志失败:', e);
+		const container = document.getElementById('changelog-timeline');
+		if (container) container.innerHTML = '<p style="text-align: center; color: rgba(255,255,255,0.3); font-size: 13px;">更新日志加载失败，关闭后重新打开可重试。</p>';
+		return false;
 	}
 }
 
