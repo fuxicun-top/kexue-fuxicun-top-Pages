@@ -5,7 +5,7 @@ const 正式Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top
 // 测试域名自动走 test 分支静态页（固定提交避免分支缓存）；正式域名走 GitHub Pages。
 // 同一份 _worker.js/worker.js 可直接部署测试与正式，合并 main 时无需改静态地址。
 // test 分支静态文件更新后，把下面固定提交号改成最新静态提交即可。
-const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/0a361c0c9847e994e59673f6babdab8814b94e25';
+const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/0cf1d98f269e138157b83673fad4872d61b50a25';
 const EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
 function 获取Pages静态页面(url, env) {
 	if (env && env.PAGES_STATIC_URL) return String(env.PAGES_STATIC_URL).replace(/\/$/, '');
@@ -549,13 +549,24 @@ export default {
 								});
 						}
 
+						// Warp 节点随订阅下发：仅用户客户端请求时注入，订阅转换后端请求不带，避免私钥经第三方转换服务
+						let warp订阅条目 = [];
+						if (用户客户端请求订阅 && ['mixed', 'clash', 'singbox'].includes(订阅类型)) {
+							try { warp订阅条目 = await warp订阅节点(env); } catch (e) { warp订阅条目 = []; }
+						}
+						if (订阅类型 === 'mixed' && warp订阅条目.length > 0) {
+							const warp链接 = warp订阅条目.map((item, i) => warp生成链接(item, i)).join('\n');
+							订阅内容 = 订阅内容 ? (订阅内容.replace(/\n+$/, '') + '\n' + warp链接) : warp链接;
+						}
 						if (订阅类型 === 'mixed' && (!ua.includes('mozilla') || url.searchParams.has('b64') || url.searchParams.has('base64'))) 订阅内容 = btoa(订阅内容);
 
 						if (订阅类型 === 'singbox') {
 							订阅内容 = await Singbox订阅配置文件热补丁(订阅内容, config_JSON);
+							订阅内容 = warp注入Singbox(订阅内容, warp订阅条目);
 							responseHeaders["content-type"] = 'application/json; charset=utf-8';
 						} else if (订阅类型 === 'clash') {
 							订阅内容 = Clash订阅配置文件热补丁(订阅内容, config_JSON);
+							订阅内容 = warp注入Clash(订阅内容, warp订阅条目);
 							responseHeaders["content-type"] = 'application/x-yaml; charset=utf-8';
 						}
 						return new Response(订阅内容, { status: 200, headers: responseHeaders });
@@ -7657,10 +7668,117 @@ function warp生成配置文本(item) {
 		''
 	].join('\n');
 }
-async function warp读取列表(env) {
+async function warp读取数据(env) {
+	const 默认 = { settings: { includeInSub: true }, items: [] };
 	const raw = await env.KV.get('warp.json');
-	if (!raw) return [];
-	try { const arr = JSON.parse(raw); return Array.isArray(arr) ? arr : []; } catch (e) { return []; }
+	if (!raw) return 默认;
+	try {
+		const data = JSON.parse(raw);
+		if (Array.isArray(data)) return { settings: { includeInSub: true }, items: data }; // 旧版纯数组格式
+		if (data && typeof data === 'object') return {
+			settings: { includeInSub: data.settings?.includeInSub !== false },
+			items: Array.isArray(data.items) ? data.items : []
+		};
+		return 默认;
+	} catch (e) { return 默认; }
+}
+async function warp保存数据(env, 数据) {
+	await env.KV.put('warp.json', JSON.stringify({ settings: 数据.settings, items: 数据.items }, null, 2));
+}
+function warp节点名称(序号) { return 'Warp备用' + (序号 + 1); }
+function warp解析端点(item) {
+	const 端点 = String(item.endpoint || 'engage.cloudflareclient.com:2408');
+	const 匹配 = 端点.match(/^(.+):(\d+)$/);
+	return 匹配 ? { server: 匹配[1], port: parseInt(匹配[2], 10) } : { server: 端点, port: 2408 };
+}
+function warp生成链接(item, 序号) {
+	const { server, port } = warp解析端点(item);
+	const address = [item.addresses?.v4 ? item.addresses.v4 + '/32' : '', item.addresses?.v6 ? item.addresses.v6 + '/128' : ''].filter(Boolean).join(',');
+	const reserved = Array.isArray(item.reserved) ? item.reserved.join(',') : '0,0,0';
+	return 'wireguard://' + encodeURIComponent(item.privateKey) + '@' + server + ':' + port
+		+ '?publickey=' + encodeURIComponent(item.peerPublicKey)
+		+ '&address=' + encodeURIComponent(address)
+		+ '&reserved=' + encodeURIComponent(reserved)
+		+ '&mtu=1280#' + encodeURIComponent(warp节点名称(序号));
+}
+async function warp订阅节点(env) {
+	if (!env.KV || typeof env.KV.get !== 'function') return [];
+	const 数据 = await warp读取数据(env);
+	return 数据.settings.includeInSub ? 数据.items : [];
+}
+function warp注入Clash(yaml, items) {
+	if (!items.length || typeof yaml !== 'string') return yaml;
+	const 条目 = items.map((item, i) => {
+		const { server, port } = warp解析端点(item);
+		const 字段 = [
+			'name: ' + JSON.stringify(warp节点名称(i)),
+			'type: wireguard',
+			'server: ' + JSON.stringify(server),
+			'port: ' + port,
+			...(item.addresses?.v4 ? ['ip: ' + JSON.stringify(item.addresses.v4)] : []),
+			...(item.addresses?.v6 ? ['ipv6: ' + JSON.stringify(item.addresses.v6)] : []),
+			'private-key: ' + JSON.stringify(item.privateKey),
+			'public-key: ' + JSON.stringify(item.peerPublicKey),
+			'reserved: [' + (Array.isArray(item.reserved) ? item.reserved.join(', ') : '0, 0, 0') + ']',
+			'mtu: 1280',
+			'udp: true'
+		];
+		return '  - {' + 字段.join(', ') + '}';
+	});
+	const lines = yaml.split('\n');
+	const proxiesIdx = lines.findIndex(l => /^proxies:\s*$/.test(l));
+	if (proxiesIdx === -1) {
+		const 插入点 = lines.findIndex(l => /^(proxy-groups|rules):/.test(l));
+		const 块 = ['proxies:', ...条目];
+		if (插入点 === -1) lines.push(...块); else lines.splice(插入点, 0, ...块);
+	} else {
+		lines.splice(proxiesIdx + 1, 0, ...条目);
+	}
+	// 加入已有代理组的 proxies 列表
+	const 名称行 = indent => items.map((_, i) => indent + '- ' + JSON.stringify(warp节点名称(i)));
+	let inGroups = false, groupProxiesIndent = null, 待插入 = [];
+	const 输出 = [];
+	const flush = () => { if (待插入.length) { 输出.push(...待插入); 待插入 = []; } };
+	for (const line of lines) {
+		if (/^proxy-groups:\s*$/.test(line)) { inGroups = true; 输出.push(line); continue; }
+		if (inGroups && /^[a-zA-Z]/.test(line)) { flush(); inGroups = false; groupProxiesIndent = null; }
+		if (inGroups) {
+			const m = line.match(/^(\s*)proxies:\s*$/);
+			if (m) { flush(); groupProxiesIndent = m[1] + '  '; 输出.push(line); continue; }
+			if (groupProxiesIndent !== null) {
+				const itemMatch = line.match(/^(\s*)-\s/);
+				if (itemMatch && itemMatch[1].length >= groupProxiesIndent.length) { 输出.push(line); 待插入 = 名称行(itemMatch[1]); continue; }
+				flush(); groupProxiesIndent = null;
+			}
+		}
+		输出.push(line);
+	}
+	flush();
+	return 输出.join('\n');
+}
+function warp注入Singbox(jsonText, items) {
+	if (!items.length) return jsonText;
+	try {
+		const config = JSON.parse(jsonText);
+		if (!Array.isArray(config.outbounds)) config.outbounds = [];
+		const tags = items.map((item, i) => {
+			const { server, port } = warp解析端点(item);
+			const tag = warp节点名称(i);
+			config.outbounds.push({
+				type: 'wireguard', tag, server, server_port: port,
+				local_address: [item.addresses?.v4 ? item.addresses.v4 + '/32' : '', item.addresses?.v6 ? item.addresses.v6 + '/128' : ''].filter(Boolean),
+				private_key: item.privateKey, peer_public_key: item.peerPublicKey,
+				reserved: Array.isArray(item.reserved) ? item.reserved : [0, 0, 0], mtu: 1280
+			});
+			return tag;
+		});
+		for (const outbound of config.outbounds) {
+			if ((outbound.type === 'selector' || outbound.type === 'urltest') && Array.isArray(outbound.outbounds)) {
+				for (const tag of tags) if (!outbound.outbounds.includes(tag)) outbound.outbounds.push(tag);
+			}
+		}
+		return JSON.stringify(config, null, 2);
+	} catch (e) { return jsonText; }
 }
 async function warp注册一条() {
 	const privateKeyBytes = crypto.getRandomValues(new Uint8Array(32));
@@ -7707,48 +7825,60 @@ function warpJSON响应(obj, status = 200) {
 }
 async function warp处理请求(request, env, 访问路径) {
 	if (!env.KV || typeof env.KV.get !== 'function') return warpJSON响应({ success: false, error: '未绑定 KV，无法保存 Warp 配置，请先绑定 KV 后再使用' }, 500);
+	const 带配置 = 数据 => 数据.items.map(item => ({ ...item, conf: warp生成配置文本(item) }));
 	try {
 		if (访问路径 === 'admin/warp.json' && request.method === 'GET') {
-			const list = await warp读取列表(env);
-			return warpJSON响应({ success: true, data: list.map(item => ({ ...item, conf: warp生成配置文本(item) })) });
+			const 数据 = await warp读取数据(env);
+			return warpJSON响应({ success: true, settings: 数据.settings, data: 带配置(数据) });
+		}
+		if (访问路径 === 'admin/warp/settings' && request.method === 'POST') {
+			const body = await request.json().catch(() => ({}));
+			const 数据 = await warp读取数据(env);
+			数据.settings.includeInSub = body.includeInSub !== false;
+			await warp保存数据(env, 数据);
+			return warpJSON响应({ success: true, message: 数据.settings.includeInSub ? '已开启：订阅将包含 Warp 节点' : '已关闭：订阅不再包含 Warp 节点', settings: 数据.settings, data: 带配置(数据) });
 		}
 		if (访问路径 === 'admin/warp/generate' && request.method === 'POST') {
 			const body = await request.json().catch(() => ({}));
 			const count = parseInt(body.count, 10);
 			if (!Number.isInteger(count) || count < 1 || count > 10) return warpJSON响应({ success: false, error: '生成条数须为 1 到 10 的整数' }, 400);
-			const list = await warp读取列表(env);
+			const 数据 = await warp读取数据(env);
 			const generated = [];
 			let failError = null;
 			for (let i = 0; i < count; i++) {
 				try {
 					const item = await warp注册一条();
-					list.push(item);
+					数据.items.push(item);
 					generated.push(item);
 				} catch (e) {
 					failError = e.message;
 					break;
 				}
 			}
-			if (generated.length > 0) await env.KV.put('warp.json', JSON.stringify(list, null, 2));
+			if (generated.length > 0) await warp保存数据(env, 数据);
 			if (failError && generated.length === 0) return warpJSON响应({ success: false, error: '生成失败：' + failError }, 502);
 			return warpJSON响应({
 				success: true,
 				message: failError ? ('已生成 ' + generated.length + ' 条，其余失败：' + failError) : ('已生成 ' + generated.length + ' 条 Warp 配置'),
 				generated: generated.length,
-				data: list.map(item => ({ ...item, conf: warp生成配置文本(item) }))
+				settings: 数据.settings,
+				data: 带配置(数据)
 			});
 		}
 		if (访问路径 === 'admin/warp/delete' && request.method === 'POST') {
 			const body = await request.json().catch(() => ({}));
-			const list = await warp读取列表(env);
-			const next = list.filter(item => item.id !== body.id);
-			if (next.length === list.length) return warpJSON响应({ success: false, error: '未找到该条配置，可能已被删除' }, 404);
-			await env.KV.put('warp.json', JSON.stringify(next, null, 2));
-			return warpJSON响应({ success: true, message: '已删除本地记录（Warp 设备未注销，配置在客户端删除后即失效于本机）', data: next.map(item => ({ ...item, conf: warp生成配置文本(item) })) });
+			const 数据 = await warp读取数据(env);
+			const next = 数据.items.filter(item => item.id !== body.id);
+			if (next.length === 数据.items.length) return warpJSON响应({ success: false, error: '未找到该条配置，可能已被删除' }, 404);
+			数据.items = next;
+			await warp保存数据(env, 数据);
+			return warpJSON响应({ success: true, message: '已删除本地记录（Warp 设备未注销，配置在客户端删除后即失效于本机）', settings: 数据.settings, data: 带配置(数据) });
 		}
 		if (访问路径 === 'admin/warp/clear' && request.method === 'POST') {
-			await env.KV.put('warp.json', '[]');
-			return warpJSON响应({ success: true, message: '已清空全部本地记录（Warp 设备未注销）', data: [] });
+			const 数据 = await warp读取数据(env);
+			数据.items = [];
+			await warp保存数据(env, 数据);
+			return warpJSON响应({ success: true, message: '已清空全部本地记录（Warp 设备未注销）', settings: 数据.settings, data: [] });
 		}
 		return warpJSON响应({ success: false, error: '不支持的请求路径或方法' }, 404);
 	} catch (e) {
