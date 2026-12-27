@@ -18772,6 +18772,28 @@
 				</div>
 			</div>
 
+			<!-- Warp 配置模块 -->
+			<div class="module collapsed" id="warpModule">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this); loadWarpList();">
+					<span class="module-label">🌀 Warp 配置</span>
+					<svg class="collapse-icon" viewBox="0 0 24 24">
+						<path d="M7 10l5 5 5-5z" />
+					</svg>
+				</div>
+				<div class="module-content">
+					<p style="margin:0 0 12px; line-height:1.7;">生成免费 Warp（WireGuard）配置作为备用线路：流量直连 Warp，<strong>不占 Worker 请求额度</strong>，节点全挂时兜底。导入方式：下载 .conf 后在 v2rayNG/v2rayN 中导入 WireGuard 配置，或手动添加 WireGuard 节点并把每条的 reserved 三字节填入 reserved 字段。</p>
+					<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+						<label for="warpCount">生成条数</label>
+						<input type="number" id="warpCount" min="1" max="10" step="1" value="1" style="width:80px;">
+						<button type="button" class="btn btn-primary" id="warpGenerateBtn" onclick="generateWarp()">生成 Warp 配置</button>
+						<button type="button" class="btn btn-danger" id="warpClearBtn" onclick="clearWarp()">清空全部</button>
+					</div>
+					<div id="warpStatus" style="margin-bottom:12px;"></div>
+					<div id="warpList"></div>
+					<p style="margin:12px 0 0; line-height:1.7; opacity:.85;">说明：删除/清空只删本地记录，不注销 Warp 设备；私钥仅保存在 KV 与本后台，请勿外传配置。生成接口为非官方注册接口，若失败请稍后再试。</p>
+				</div>
+			</div>
+
 			<!-- Cloudflare Workers/Pages 使用统计模块 -->
 			<div class="module cf-usage-module collapsed" id="cfUsageModule" data-state="ok">
 				<div class="module-title"
@@ -34994,6 +35016,110 @@
 				return !module.classList.contains('network-detail-collapsed');
 			}
 			return !module.classList.contains('collapsed');
+		}
+
+
+		// ==================== Warp 配置 ====================
+		let warpItems = [];
+		let warpLoaded = false;
+		function warpEscapeHtml(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+		function renderWarpList() {
+			const box = document.getElementById('warpList');
+			if (!box) return;
+			if (!warpItems.length) { box.innerHTML = '<p style="opacity:.85;">暂无 Warp 配置，设置条数后点「生成 Warp 配置」。</p>'; return; }
+			box.innerHTML = warpItems.map(function (item, idx) {
+				const reserved = Array.isArray(item.reserved) ? item.reserved.join(', ') : '';
+				const time = item.createdAt ? new Date(item.createdAt).toLocaleString('zh-CN') : '';
+				return '<div style="border:1px solid var(--border-color, #ddd); border-radius:10px; padding:12px; margin-bottom:10px;">'
+					+ '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between;">'
+					+ '<strong>第 ' + (idx + 1) + ' 条</strong><span>' + warpEscapeHtml(time) + '</span>'
+					+ '<span>reserved: [' + warpEscapeHtml(reserved) + ']</span>'
+					+ '<span style="display:flex; gap:8px; flex-wrap:wrap;">'
+					+ '<button type="button" class="btn btn-primary" onclick="copyWarpConf(\'' + warpEscapeHtml(item.id) + '\')">复制配置</button>'
+					+ '<button type="button" class="btn" onclick="downloadWarpConf(\'' + warpEscapeHtml(item.id) + '\')">下载 .conf</button>'
+					+ '<button type="button" class="btn btn-danger" onclick="deleteWarp(\'' + warpEscapeHtml(item.id) + '\')">删除</button>'
+					+ '</span></div></div>';
+			}).join('');
+		}
+		async function loadWarpList(force) {
+			if (warpLoaded && !force) return;
+			const status = document.getElementById('warpStatus');
+			try {
+				const res = await fetch('/admin/warp.json');
+				const data = await res.json();
+				if (!res.ok || !data.success) throw new Error(data.error || '加载失败');
+				warpItems = data.data || [];
+				warpLoaded = true;
+				renderWarpList();
+			} catch (e) {
+				if (status) status.textContent = 'Warp 配置加载失败：' + e.message;
+			}
+		}
+		async function generateWarp() {
+			const input = document.getElementById('warpCount');
+			const btn = document.getElementById('warpGenerateBtn');
+			const status = document.getElementById('warpStatus');
+			let count = parseInt(input.value, 10);
+			if (!Number.isInteger(count) || count < 1 || count > 10) { showToast('生成条数须为 1 到 10 的整数', 'warning'); return; }
+			btn.disabled = true;
+			const oldText = btn.textContent;
+			btn.textContent = '生成中…';
+			try {
+				const res = await fetch('/admin/warp/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: count }) });
+				const data = await res.json();
+				if (!res.ok || !data.success) throw new Error(data.error || '生成失败');
+				warpItems = data.data || [];
+				warpLoaded = true;
+				renderWarpList();
+				if (status) status.textContent = data.message || '';
+				showToast(data.message || '生成完成', 'success');
+			} catch (e) {
+				if (status) status.textContent = '生成失败：' + e.message;
+				showToast('生成失败：' + e.message, 'error');
+			} finally {
+				btn.disabled = false;
+				btn.textContent = oldText;
+			}
+		}
+		function findWarp(id) { return warpItems.find(function (i) { return i.id === id; }); }
+		async function copyWarpConf(id) {
+			const item = findWarp(id);
+			if (!item) return;
+			try { await navigator.clipboard.writeText(item.conf); showToast('已复制 Warp 配置', 'success'); }
+			catch (e) { showToast('复制失败，请下载 .conf', 'error'); }
+		}
+		function downloadWarpConf(id) {
+			const item = findWarp(id);
+			if (!item) return;
+			const blob = new Blob([item.conf], { type: 'text/plain;charset=utf-8' });
+			const a = document.createElement('a');
+			a.href = URL.createObjectURL(blob);
+			a.download = 'warp-' + id + '.conf';
+			a.click();
+			setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+		}
+		async function deleteWarp(id) {
+			if (!confirm('确定删除这条 Warp 配置？只删本地记录，不注销 Warp 设备。')) return;
+			try {
+				const res = await fetch('/admin/warp/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) });
+				const data = await res.json();
+				if (!res.ok || !data.success) throw new Error(data.error || '删除失败');
+				warpItems = data.data || [];
+				renderWarpList();
+				showToast('已删除', 'success');
+			} catch (e) { showToast('删除失败：' + e.message, 'error'); }
+		}
+		async function clearWarp() {
+			if (!warpItems.length) { showToast('暂无可清空的配置', 'warning'); return; }
+			if (!confirm('确定清空全部 Warp 配置？只删本地记录，不注销 Warp 设备。')) return;
+			try {
+				const res = await fetch('/admin/warp/clear', { method: 'POST' });
+				const data = await res.json();
+				if (!res.ok || !data.success) throw new Error(data.error || '清空失败');
+				warpItems = [];
+				renderWarpList();
+				showToast('已清空', 'success');
+			} catch (e) { showToast('清空失败：' + e.message, 'error'); }
 		}
 
 		function saveModuleStates() {
