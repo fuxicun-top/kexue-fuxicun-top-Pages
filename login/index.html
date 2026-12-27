@@ -742,14 +742,14 @@
 				<div class="form-group">
 					<div class="input-wrapper">
 						<input type="password" id="password" name="password" class="with-icon" placeholder="请输入您的管理员密码" autocomplete="current-password" aria-label="管理员密码"
-							required disabled>
+							required>
 						<svg class="input-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
 							<path
 								d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z" />
 						</svg>
 					</div>
 				</div>
-				<button type="submit" class="btn btn-primary btn-full-width" id="loginBtn" disabled>立即登录</button>
+				<button type="submit" class="btn btn-primary btn-full-width" id="loginBtn">立即登录</button>
 				<div id="errorMsg" class="login-error login-error-hidden" role="alert"></div>
 			</form>
 			<div class="footer-hint">
@@ -758,147 +758,10 @@
 		</div>
 	</div>
 
-	<!-- IR User Warning Modal -->
-	<div id="ir-modal" class="modal-overlay"
-		style="backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px); background: rgba(0,0,0,0.7);">
-		<div class="modal"
-			style="z-index: 2147483647; max-width: 700px; padding: 0; border-radius: 32px; background: rgba(255, 255, 255, 0.95); box-shadow: 0 0 0 1px rgba(255,255,255,0.2) inset, 0 25px 50px -12px rgba(0, 0, 0, 0.8); overflow: hidden; border: none;">
-			<div id="ir-modal-content"></div>
-		</div>
-	</div>
 
 	<script>
-		document.addEventListener('DOMContentLoaded', async () => {
-			const passwordInput = document.getElementById('password');
-			const loginBtn = document.getElementById('loginBtn');
-			const irModal = document.getElementById('ir-modal');
-			const redirectUrl = 'https://github.com/bia-pain-bache/BPB-Worker-Panel';
-
-			// Function to enable login
-			const enableLogin = () => {
-				passwordInput.removeAttribute('disabled');
-				loginBtn.removeAttribute('disabled');
-				passwordInput.focus();
-			};
-
-			// Check location
-			try {
-				const controller = new AbortController();
-				const timeoutId = setTimeout(() => controller.abort(), 3000); // 3 seconds timeout
-
-				const response = await fetch('/cdn-cgi/trace', { signal: controller.signal });
-				clearTimeout(timeoutId);
-
-				if (!response.ok) {
-					throw new Error('Network response was not ok');
-				}
-
-				const text = await response.text();
-				const lines = text.split('\n');
-				const locLine = lines.find(line => line.startsWith('loc='));
-
-				if (locLine && locLine.split('=')[1].trim() === 'IR') {
-					// Is IR user
-					const lang = navigator.language || navigator.userLanguage;
-					const modalContent = document.getElementById('ir-modal-content');
-					let contentHTML = '';
-
-					// 按钮通用样式
-					const primaryBtnStyle = 'display: inline-block; background: linear-gradient(135deg, #faab41 0%, #f6821f 100%); color: white; text-decoration: none; padding: 16px 32px; border-radius: 14px; font-weight: 700; font-size: 17px; box-shadow: 0 8px 16px rgba(246, 130, 31, 0.2); transition: all 0.3s ease; border: none; cursor: pointer; margin: 10px; outline: none; position: relative; overflow: hidden;';
-					const secondaryBtnStyle = 'display: inline-block; background: #f9fafb; color: #9ca3af; text-decoration: none; padding: 14px 28px; border-radius: 14px; font-weight: 400; font-size: 14px; transition: all 0.3s ease; border: none; cursor: pointer; margin: 10px; outline: none;';
-
-					if (lang.toLowerCase().startsWith('zh')) {
-						// Chinese
-						contentHTML = `
-							<div style="background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%); padding: 40px 20px; text-align: center;">
-								<div style="font-size: 64px; margin-bottom: 20px; animation: shake 2s infinite;">🔒</div>
-								<h2 style="color: white; font-size: 32px; font-weight: 800; letter-spacing: -1px; margin: 0;">👋 地域访问限制</h2>
-							</div>
-							<div style="padding: 40px; text-align: left; line-height: 1.8;">
-								<div style="background: #fdf2f2; border-left: 4px solid #dc2626; padding: 20px; border-radius: 12px; margin-bottom: 30px;">
-									<p style="font-size: 16px; color: #991b1b; margin: 0;">很遗憾，由于网络环境差异，此项目暂不适配伊朗用户的使用体验。为了给您提供更稳定、更优化的服务，我们强烈建议您使用由伊朗本地群组维护的专业项目。</p>
-								</div>
-								<div class="modal-button-container">
-									<button id="accept-suggestion" style="${primaryBtnStyle}">⭐ 使用 BPB-Worker-Panel</button>
-									<button id="stay-current" style="${secondaryBtnStyle}">继续使用当前项目</button>
-								</div>
-							</div>
-						`;
-					} else if (lang.toLowerCase().startsWith('en')) {
-						// English
-						contentHTML = `
-							<div style="background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%); padding: 40px 20px; text-align: center;">
-								<div style="font-size: 64px; margin-bottom: 20px; animation: shake 2s infinite;">🔒</div>
-								<h2 style="color: white; font-size: 32px; font-weight: 800; letter-spacing: -1px; margin: 0;">👋 Geographic Restriction</h2>
-							</div>
-							<div style="padding: 40px; text-align: left; line-height: 1.8;">
-								<div style="background: #fdf2f2; border-left: 4px solid #dc2626; padding: 20px; border-radius: 12px; margin-bottom: 30px;">
-									<p style="font-size: 16px; color: #991b1b; margin: 0;">We're unable to provide optimal service in your region. To get the best experience, we strongly recommend switching to specialized solutions maintained by the Iranian developer community.</p>
-								</div>
-								<div class="modal-button-container">
-									<button id="accept-suggestion" style="${primaryBtnStyle}">⭐ Use BPB-Worker-Panel</button>
-									<button id="stay-current" style="${secondaryBtnStyle}">Continue with current project</button>
-								</div>
-							</div>
-						`;
-					} else {
-						// Default to Persian (IR)
-						contentHTML = `
-							<div style="background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%); padding: 40px 20px; text-align: center;">
-								<div style="font-size: 64px; margin-bottom: 20px; animation: shake 2s infinite;">🔒</div>
-								<h2 style="color: white; font-size: 32px; font-weight: 800; letter-spacing: -1px; margin: 0;">👋 دسترسی جغرافیایی محدود</h2>
-							</div>
-							<div style="padding: 40px; text-align: right; line-height: 1.8; direction: rtl;">
-								<div style="background: #fdf2f2; border-right: 4px solid #dc2626; padding: 20px; border-radius: 12px; margin-bottom: 30px;">
-									<p style="font-size: 16px; color: #991b1b; margin: 0;">برای خدمات بهتر، ما پروژه‌های متخصص توسعه‌یافته توسط جامعه توسعه‌دهندگان ایرانی را توصیه می‌کنیم. این راه‌حل‌ها برای محیط شبکه شما بهینه‌سازی شده‌اند.</p>
-								</div>
-								<div class="modal-button-container" style="direction: ltr;">
-									<button id="accept-suggestion" style="${primaryBtnStyle}">⭐ استفاده از BPB-Worker-Panel</button>
-									<button id="stay-current" style="${secondaryBtnStyle}">ادامه استفاده از پروژه فعلی</button>
-								</div>
-							</div>
-						`;
-					}
-
-					modalContent.innerHTML = contentHTML;
-					irModal.classList.add('show');
-
-					// 倒计时逻辑
-					const acceptBtn = document.getElementById('accept-suggestion');
-					const stayBtn = document.getElementById('stay-current');
-
-					// 注入动画进度条
-					const progressBar = document.createElement('div');
-					progressBar.className = 'btn-countdown-line';
-					acceptBtn.classList.add('btn-tech-upgrade');
-					acceptBtn.appendChild(progressBar);
-
-					// 8秒倒计时自动跳转
-					const redirectTimer = setTimeout(() => {
-						window.location.href = redirectUrl;
-					}, 5000);
-
-					acceptBtn.onclick = () => {
-						clearTimeout(redirectTimer);
-						window.location.href = redirectUrl;
-					};
-
-					stayBtn.onclick = () => {
-						clearTimeout(redirectTimer);
-						irModal.classList.remove('show');
-						enableLogin();
-					};
-
-					progressBar.style.animationDuration = '5s';
-				} else {
-					// Not IR user
-					enableLogin();
-				}
-			} catch (error) {
-				console.log('Location check failed or timed out:', error);
-				// Timeout or error -> treat as not IR
-				enableLogin();
-			}
+		document.addEventListener('DOMContentLoaded', () => {
+			document.getElementById('password').focus();
 		});
 
 		document.getElementById('loginForm').addEventListener('submit', async (e) => {
