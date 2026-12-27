@@ -5,7 +5,7 @@ const 正式Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top
 // 测试域名自动走 test 分支静态页（固定提交避免分支缓存）；正式域名走 GitHub Pages。
 // 同一份 _worker.js/worker.js 可直接部署测试与正式，合并 main 时无需改静态地址。
 // test 分支静态文件更新后，把下面固定提交号改成最新静态提交即可。
-const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/0cf1d98f269e138157b83673fad4872d61b50a25';
+const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/5107b354eed0f017f568783edd3f7994e01f29c4';
 const EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
 function 获取Pages静态页面(url, env) {
 	if (env && env.PAGES_STATIC_URL) return String(env.PAGES_STATIC_URL).replace(/\/$/, '');
@@ -7825,7 +7825,7 @@ function warpJSON响应(obj, status = 200) {
 }
 async function warp处理请求(request, env, 访问路径) {
 	if (!env.KV || typeof env.KV.get !== 'function') return warpJSON响应({ success: false, error: '未绑定 KV，无法保存 Warp 配置，请先绑定 KV 后再使用' }, 500);
-	const 带配置 = 数据 => 数据.items.map(item => ({ ...item, conf: warp生成配置文本(item) }));
+	const 带配置 = 数据 => 数据.items.map((item, i) => ({ ...item, conf: warp生成配置文本(item), link: warp生成链接(item, i) }));
 	try {
 		if (访问路径 === 'admin/warp.json' && request.method === 'GET') {
 			const 数据 = await warp读取数据(env);
