@@ -5,13 +5,25 @@ const 正式Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top
 // 测试域名自动走 test 分支静态页（固定提交避免分支缓存）；正式域名走 GitHub Pages。
 // 同一份 _worker.js/worker.js 可直接部署测试与正式，合并 main 时无需改静态地址。
 // test 分支静态文件更新后，把下面固定提交号改成最新静态提交即可。
-const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/cb9929c5779380c3e883f1220acf55a891df2f4b';
+const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/bfd9da4cee53a6745b9c6cc871c2d6c90db0c63f';
 const EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
 function 获取Pages静态页面(url, env) {
 	if (env && env.PAGES_STATIC_URL) return String(env.PAGES_STATIC_URL).replace(/\/$/, '');
 	const hostname = (url && url.hostname || '').toLowerCase();
 	const 是测试域名 = hostname === 'kexue-test.fuxicun.top' || hostname === 'kexue-test.pages.dev' || hostname.endsWith('.kexue-test.pages.dev');
 	return 是测试域名 ? 测试Pages静态页面 : 正式Pages静态页面;
+}
+
+// 静态页面安全响应头：防点击劫持/防 MIME 嗅探；只加在 HTML 页面响应，不影响订阅与接口
+async function 静态页面响应(上游响应Promise, 额外头) {
+	const r = await 上游响应Promise;
+	const headers = new Headers(r.headers);
+	headers.set('X-Frame-Options', 'DENY');
+	headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+	headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+	headers.set('X-Content-Type-Options', 'nosniff');
+	if (额外头) for (const k in 额外头) headers.set(k, 额外头[k]);
+	return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
 }
 ///////////////////////////////////////////////////////全局常量和工具函数///////////////////////////////////////////////
 const WS早期数据最大字节 = 8 * 1024, WS早期数据最大头长度 = Math.ceil(WS早期数据最大字节 * 4 / 3) + 4;
@@ -103,7 +115,7 @@ export default {
 				访问路径 === 'favicon.ico' || 访问路径 === 'robots.txt') {
 				return fetch(Pages静态页面 + (访问路径 ? '/' + 访问路径 : '/') + url.search);
 			}
-			if (!管理员密码) return fetch(Pages静态页面 + '/noADMIN/').then(r => { const headers = new Headers(r.headers); headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); headers.set('Pragma', 'no-cache'); headers.set('Expires', '0'); return new Response(r.body, { status: 404, statusText: r.statusText, headers }) });
+			if (!管理员密码) return 静态页面响应(fetch(Pages静态页面 + '/noADMIN/'), { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate', 'Pragma': 'no-cache', 'Expires': '0' }).then(r => new Response(r.body, { status: 404, statusText: r.statusText, headers: r.headers }));
 			if (env.KV && typeof env.KV.get === 'function') {
 				const 区分大小写访问路径 = url.pathname.slice(1);
 				// 公开接口：获取首页配置（grzy.json）
@@ -143,7 +155,7 @@ export default {
 							return 响应;
 						}
 					}
-					return fetch(Pages静态页面 + '/login/');
+					return 静态页面响应(fetch(Pages静态页面 + '/login/'));
 				} else if (访问路径 === 'admin' || 访问路径.startsWith('admin/')) {//验证cookie后响应管理页面
 					const cookies = request.headers.get('Cookie') || '';
 					const authCookie = cookies.split(';').find(c => c.trim().startsWith('auth='))?.split('=')[1];
@@ -346,7 +358,7 @@ export default {
 					}
 
 					ctx.waitUntil(请求日志记录(env, request, 访问IP, 'Admin_Login', config_JSON));
-					return fetch(Pages静态页面 + '/admin/' + url.search);
+					return 静态页面响应(fetch(Pages静态页面 + '/admin/' + url.search));
 				} else if (访问路径 === 'logout' || uuidRegex.test(访问路径)) {//清除cookie并跳转到登录页面
 					const 响应 = new Response('重定向中...', { status: 302, headers: { 'Location': '/login' } });
 					响应.headers.set('Set-Cookie', 'auth=; Path=/; Max-Age=0; HttpOnly');
@@ -551,7 +563,7 @@ export default {
 				} else if (访问路径 === 'robots.txt') return new Response('User-agent: *\nDisallow: /', { status: 200, headers: { 'Content-Type': 'text/plain; charset=UTF-8' } });
 				// 未匹配的路径：兜底到 GitHub Pages 静态文件
 				return fetch(Pages静态页面 + url.pathname + url.search);
-			} else if (!envUUID) return fetch(Pages静态页面 + '/noKV/').then(r => { const headers = new Headers(r.headers); headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); headers.set('Pragma', 'no-cache'); headers.set('Expires', '0'); return new Response(r.body, { status: 404, statusText: r.statusText, headers }) });
+			} else if (!envUUID) return 静态页面响应(fetch(Pages静态页面 + '/noKV/'), { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate', 'Pragma': 'no-cache', 'Expires': '0' }).then(r => new Response(r.body, { status: 404, statusText: r.statusText, headers: r.headers }));
 		}
 
 		let 伪装页URL = env.URL || 'nginx', 伪装页基础路径 = '';
