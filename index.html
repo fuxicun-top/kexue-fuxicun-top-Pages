@@ -13,20 +13,15 @@
 	<title>小周の主页</title>
 	<meta charset="UTF-8">
 	<link rel="icon" href="./favicon.ico">
-	<meta http-equiv="Expires" content="0" />
 	<meta name='robots' content='index,follow'>
 	<meta name='keywords' content='小周，xiaozhou,个人主页,xiaozhou-小周个人主页'>
-	<meta http-equiv="Pragma" content="no-cache" />
 	<meta name='description' content='小周，xiaozhou,个人主页,xiaozhou-小周个人主页'>
-	<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
 	<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 	<link rel="stylesheet" href="asset/css/main.css" />
-	<link rel="stylesheet" type="text/css" href="asset/css/iconfont.css">
 	<link rel="stylesheet" type="text/css" href="asset/css/style.css">
 	<link rel="stylesheet" type="text/css" href="asset/css/fonts.css">
 	<link rel="stylesheet" href="asset/css/fontawesome-all.min.css" media="all">
 	<!-- Local fonts - no external CDN needed -->
-	<script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.0.0/crypto-js.min.js"></script>
 	<script data-cfasync="false" src="asset/js/feature.js"></script>
 	<noscript>
 		<link rel="stylesheet" href="asset/css/noscript.css" />
@@ -60,12 +55,12 @@
 					
 					<!-- 药丸形状按钮组 -->
 					<div id="grzy-navButtons" data-grzy="navButtons" class="pill-buttons-container iUp">
-						<a href="/admin" class="pill-button" target="_blank">
+						<a href="/admin" class="pill-button" target="_blank" rel="noopener">
 							<div class="pill-button-decor pill-left"></div>
 							<div class="pill-button-decor pill-right"></div>
 							<span class="pill-button-text">后台管理</span>
 						</a>
-						<a href="https://github.com/fuxicun-top/kexue-fuxicun-top-Pages" class="pill-button" target="_blank">
+						<a href="https://github.com/fuxicun-top/kexue-fuxicun-top-Pages" class="pill-button" target="_blank" rel="noopener">
 							<div class="pill-button-decor pill-left"></div>
 							<div class="pill-button-decor pill-right"></div>
 							<span class="pill-button-text">项目</span>
@@ -87,7 +82,7 @@
 						<a href="mailto:kexue@fuxicun.top" class="contact-icon" title="邮箱">
 							<i class="fas fa-envelope"></i>
 						</a>
-						<a href="https://github.com/fuxicun-top/kexue-fuxicun-top-Pages" class="contact-icon" target="_blank" title="GitHub">
+						<a href="https://github.com/fuxicun-top/kexue-fuxicun-top-Pages" class="contact-icon" target="_blank" rel="noopener" title="GitHub">
 							<i class="fab fa-github"></i>
 						</a>
 					</div>
@@ -102,7 +97,7 @@
 			<!-- Footer -->
 			<footer id="footer">
 				<p>
-					<b>&copy; 2022 - <script>document.write(new Date().getFullYear());</script><a href="https://qwp.icu" class="active" data-grzy="copyrightName"> XiaoZhou</a>
+					<b>&copy; 2022 - <span id="copyright-year"></span><a href="https://github.com/fuxicun-top/kexue-fuxicun-top-Pages" class="active" data-grzy="copyrightName"> XiaoZhou</a>
 					</b>
 					<b>
 						<a href="https://beian.miit.gov.cn/" data-grzy="beianText">桂ICP备2021000123号-2</a>
@@ -114,18 +109,18 @@
 		<!-- About Section -->
 		<section id="about" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; overflow-y: auto; background: rgba(0,0,0,0.9); z-index: 1000; display: none; padding: 40px 20px;">
 			<div style="max-width: 700px; margin: 0 auto; color: #fff; font-family: 'Source Sans Pro', sans-serif;">
-				<button onclick="document.getElementById('about').style.display='none'" style="position: fixed; top: 20px; right: 20px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #fff; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; font-size: 20px; line-height: 1; transition: all 0.3s ease;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'">&times;</button>
+				<button onclick="document.getElementById('about').style.display='none'" style="position: fixed; top: 20px; right: 20px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #fff; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; font-size: 20px; line-height: 1; transition: all 0.3s ease;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'" aria-label="关闭">&times;</button>
 
 				<div style="text-align: center; margin-bottom: 30px;">
 					<h2 style="font-size: 36px; font-weight: 700; margin-bottom: 10px; background: linear-gradient(135deg, #faab41, #f6821f); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;">关于我</h2>
-					<p style="color: rgba(255,255,255,0.6); font-size: 14px;">About Me</p>
+					<p style="color: rgba(255,255,255,0.6); font-size: 14px;">个人主页与项目介绍</p>
 				</div>
 
 				<div style="background: rgba(250,171,65,0.08); border: 1px solid rgba(250,171,65,0.2); border-radius: 16px; padding: 24px; margin-bottom: 30px; text-align: center;">
 					<p style="font-size: 16px; line-height: 1.8; color: rgba(255,255,255,0.85);">
 						大家好，我是<span style="color: #faab41; font-weight: 700;">小周</span> 🌟<br>
 						热爱技术与开源，热衷于用代码解决实际问题。本项目使用 Cloudflare Workers & Pages 构建，集成了订阅转换、优选IP等实用功能，希望能帮助到需要的每一位朋友。<br>
-						如果你对这个项目感兴趣，欢迎 Star ⭐ 和 Fork 🍴！
+						如果你对这个项目感兴趣，欢迎点 Star（收藏）⭐ 和 Fork（复刻）🍴！
 					</p>
 				</div>
 
@@ -154,7 +149,7 @@
 						<h3 style="font-size: 18px; font-weight: 600; margin-bottom: 8px; color: #faab41;">联系方式</h3>
 						<p style="color: rgba(255,255,255,0.7); line-height: 1.6; font-size: 14px;">
 							<a href="mailto:kexue@fuxicun.top" style="color: #faab41; text-decoration: none;">📧 kexue@fuxicun.top</a><br>
-							<a href="https://github.com/fuxicun-top/kexue-fuxicun-top-Pages" target="_blank" style="color: #faab41; text-decoration: none;">🔗 GitHub 项目</a>
+							<a href="https://github.com/fuxicun-top/kexue-fuxicun-top-Pages" target="_blank" rel="noopener" style="color: #faab41; text-decoration: none;">🔗 GitHub 项目</a>
 						</p>
 					</div>
 				</div>
@@ -166,15 +161,15 @@
 				</div>
 
 				<div style="text-align: center; padding: 20px 0; border-top: 1px solid rgba(255,255,255,0.1);">
-					<p style="color: rgba(255,255,255,0.4); font-size: 13px;">Powered by Cloudflare Workers & Pages</p>
+					<p style="color: rgba(255,255,255,0.4); font-size: 13px;">由 Cloudflare Workers 与 Pages 驱动</p>
 				</div>
 			</div>
 		</section>
 	</div>
-    <script src="https://fastly.jsdelivr.net/npm/sweetalert2@10.15.5/dist/sweetalert2.all.min.js"></script>
     <script type="text/javascript" src="asset/js/jquery.min.js"></script>
     <script type="text/javascript" src="asset/js/fetch.min.js"></script>
     <script type="text/javascript" src="asset/js/main.js"></script>
+	<script>document.getElementById("copyright-year").textContent = new Date().getFullYear();</script>
 </body>
 
 </html>

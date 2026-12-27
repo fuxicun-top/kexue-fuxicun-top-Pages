@@ -8,6 +8,18 @@
 	<base href="/kexue-fuxicun-top-Pages/">
 	<link rel="icon" href="./../favicon.ico">
 	<title>管理后台</title>
+	<script data-cfasync="false">
+		// 调试日志开关：默认静默 log/info/debug，error/warn 保留；URL 加 ?debug=1 或 localStorage 设 xiaozhouDebug=1 开启
+		(function () {
+			try {
+				var debug = /[?&]debug=1(?:&|$)/.test(location.search) || localStorage.getItem('xiaozhouDebug') === '1';
+				window.__xiaozhouDebug = debug;
+				if (!debug && window.console) {
+					['log', 'info', 'debug'].forEach(function (m) { if (console[m]) console[m] = function () {}; });
+				}
+			} catch (e) { }
+		})();
+	</script>
 	<!-- CDN 镜像优选：jsDelivr 的默认域名在国内（尤其移动网络）常被阻断，所以不写死任何一个域名
 	     （写死只是把故障挪个地方），改为运行时并行探测：四个镜像同时探同一个 1KB 文件，谁先返回就用谁，
 	     三个资源全部从它加载。并发探测已经保证选中的是活的，因此不再保留逐级降级链。 -->
@@ -29,18 +41,15 @@
 			var ANCHOR = document.currentScript || null;
 
 			var state = { qrcode: false, leaflet: false };
-			var settledCount = 0, TOTAL_TASKS = 3, resolveReady = null, reportedOnce = false;
+			var resolveReady = null, reportedOnce = false;
+			var ensurePromises = {}, mirrorPromise = null, assetsDone = false;
 			var probeLog = [], mirror = null;
-			var probeDoneCount = 0, assetsDone = false;
+			var probeDoneCount = 0;
 
 			window.__cdnLibs = { ready: new Promise(function (resolve) { resolveReady = resolve; }), mirror: null, loaded: state };
 
 			// ready 只 resolve 一次且永不 reject：调用方可以放心挂 then，不需要 catch
 			// 三个资源全部结算后顺手打一份诊断报告：此时每个资源的真实落点都已确定
-			function markSettled() {
-				settledCount = settledCount + 1;
-				if (settledCount >= TOTAL_TASKS) { assetsDone = true; resolveReady(); maybeReport(); }
-			}
 
 			// 报告要等「资源都结算完」且「探测都有结果」再打，否则慢的镜像会显示成未返回，
 			// 看上去像失败。探测本身有 3000ms 上限，所以最多多等这么久，不会挂住。
@@ -145,7 +154,7 @@
 
 			// 单次加载：镜像已经由并发探测选定，这里只发一次请求，不做重试。
 			// 失败就如实降级（地图/二维码本轮不可用），不再有备选镜像可换。
-			function loadAsset(kind, path, label, flagKey) {
+			function loadAsset(kind, path, label, flagKey, onDone) {
 				var el = document.createElement(kind === 'js' ? 'script' : 'link');
 				if (kind === 'js') {
 					el.async = false;                             // 与原有同步脚本保持一致的执行顺序
@@ -166,7 +175,7 @@
 					} else if (window.console && window.console.warn) {
 						console.warn('[jsDelivrCDN] 资源加载失败: ' + label + '（镜像 ' + mirror + '）');
 					}
-					markSettled();
+					if (onDone) onDone(ok);
 				}
 				el.onload = function () { settle(true); };
 				el.onerror = function () { settle(false); };
@@ -182,37 +191,54 @@
 				}
 			}
 
-			function injectAll(base) {
-				mirror = base;
-				window.__cdnLibs.mirror = base;
-				// CSS 先发起；层叠顺序由插入位置保证，与下载完成顺序无关
-				loadAsset('css', LEAFLET_CSS_PATH, 'leaflet.css', null);
-				loadAsset('js', QRCODE_PATH, 'qrcode.min.js', 'qrcode');
-				loadAsset('js', LEAFLET_JS_PATH, 'leaflet.js', 'leaflet');
-			}
-
-			function boot() {
-				raceProbe(function (winner) {
-					var chosen = winner || MIRRORS[0];
-					if (window.console && window.console.info) {
-						console.info('[jsDelivrCDN] 镜像选定 → ' + chosen + ' （' + (winner ? '并行探测胜出' : '探测无结果，退回首选') + '）');
-					}
-					injectAll(chosen);
-				});
-			}
-
-			try {
-				boot();
-			} catch (err) {
-				// 引导自身异常绝不能冒到全局（否则有白屏风险）：退回原始域名尽力而为
-				if (window.console && window.console.warn) console.warn('[jsDelivrCDN] 引导脚本异常，回退原始域名', err);
-				try {
-					injectAll(MIRRORS[MIRRORS.length - 1]);
-				} catch (e3) {
-					settledCount = TOTAL_TASKS;
-					resolveReady();   // 一个资源都没发出去，别让 ready 永远悬着
+			// 懒加载：首次用到地图/二维码时才探测镜像并加载对应资源，打开后台不再预载
+			function pickMirror() {
+				if (mirror) return Promise.resolve(mirror);
+				if (!mirrorPromise) {
+					mirrorPromise = new Promise(function (resolve) {
+						raceProbe(function (winner) {
+							mirror = winner || MIRRORS[0];
+							window.__cdnLibs.mirror = mirror;
+							if (window.console && window.console.info) {
+								console.info('[jsDelivrCDN] 镜像选定 → ' + mirror + ' （' + (winner ? '并行探测胜出' : '探测无结果，退回首选') + '）');
+							}
+							resolve(mirror);
+						});
+					});
 				}
+				return mirrorPromise;
 			}
+
+			function ensure(kind) {
+				if (state[kind]) return Promise.resolve(true);
+				if (ensurePromises[kind]) return ensurePromises[kind];
+				ensurePromises[kind] = pickMirror().then(function () {
+					return new Promise(function (resolve) {
+						var pending = 0, allOk = true;
+						function done(ok) {
+							if (!ok) allOk = false;
+							pending = pending - 1;
+							if (pending <= 0) {
+								assetsDone = true;
+								resolveReady();
+								maybeReport();
+								if (!allOk) delete ensurePromises[kind]; // 失败允许下次重试
+								resolve(allOk && !!state[kind]);
+							}
+						}
+						if (kind === 'leaflet') {
+							pending = 2;
+							loadAsset('css', LEAFLET_CSS_PATH, 'leaflet.css', null, done);
+							loadAsset('js', LEAFLET_JS_PATH, 'leaflet.js', 'leaflet', done);
+						} else {
+							pending = 1;
+							loadAsset('js', QRCODE_PATH, 'qrcode.min.js', 'qrcode', done);
+						}
+					});
+				}).catch(function () { delete ensurePromises[kind]; return false; });
+				return ensurePromises[kind];
+			}
+			window.__cdnLibs.ensure = ensure;
 		})();
 	</script>
 	<link rel="preconnect" href="https://fonts.googleapis.com">
@@ -235,6 +261,16 @@
 			--rf-background-5: linear-gradient(135deg, #ef4444 0, #dc2626 100%);
 			--rf-font-family-6: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 			--rf-font-family-7: Consolas, "SFMono-Regular", "Liberation Mono", Menlo, monospace;
+			/* 深色模式高频色变量（取值与原硬编码一致，仅收敛重复） */
+			--dark-surface: #1f2937;
+			--dark-text: #e5e7eb;
+			--dark-muted: #9ca3af;
+			--dark-border: #374151;
+			--dark-bg: #1a1a1a;
+			--dark-panel: #2a2a2a;
+			--dark-line: #333;
+			--dark-heading: #e5e5e5;
+			--dark-sub: #a0a0a0;
 		}
 
 		/* 基础重置 */
@@ -1401,12 +1437,12 @@
 		}
 
 		html.dark-mode .btn-uuid-close {
-			background: linear-gradient(135deg, #374151 0, #2b3340 100%);
+			background: linear-gradient(135deg, var(--dark-border) 0, #2b3340 100%);
 			color: #f3f4f6
 		}
 
 		html.dark-mode .btn-uuid-close:hover {
-			background: linear-gradient(135deg, #4b5563 0, #374151 100%)
+			background: linear-gradient(135deg, #4b5563 0, var(--dark-border) 100%)
 		}
 
 		@media (max-width: 768px) {
@@ -1772,8 +1808,8 @@
 
 		/* 调整指南： 1. 下拉框/按钮显示不完整？增加 .modal-content-side 的 min-height（如改为200px） 2. 下拉框/按钮显示完整，但想给地图更多空间？减小 .modal-content-side 的 min-height（如改为150px） 3. 地图太小？增加 .modal-map-side 的 min-height（如改为150px）或减小 max-height 的280值（如改为250） 4. 地图太大压挤按钮？减小 .modal-map-side 的 min-height（如改为100px）或增加 max-height 的280值（如改为300） */
 		html.dark-mode .modal-content-side {
-			background: var(--bg-secondary, #1a1a1a);
-			border-left: 1px solid var(--border-color, #333);
+			background: var(--bg-secondary, var(--dark-bg));
+			border-left: 1px solid var(--border-color, var(--dark-line));
 		}
 
 		html.dark-mode .modal-content-side .section-title {
@@ -1781,22 +1817,22 @@
 		}
 
 		html.dark-mode .modal-content-side p {
-			color: var(--text-secondary, #a0a0a0)
+			color: var(--text-secondary, var(--dark-sub))
 		}
 
 		html.dark-mode .modal-content-side label {
-			color: var(--text-primary, #e5e5e5)
+			color: var(--text-primary, var(--dark-heading))
 		}
 
 		html.dark-mode .modal-content-side select {
-			background-color: var(--input-bg, #2a2a2a) !important;
-			border-color: var(--input-border, #333) !important;
-			color: var(--text-primary, #e5e5e5) !important;
+			background-color: var(--input-bg, var(--dark-panel)) !important;
+			border-color: var(--input-border, var(--dark-line)) !important;
+			color: var(--text-primary, var(--dark-heading)) !important;
 		}
 
 		/* 地图夜间模式全面修补 */
 		html.dark-mode .proxy-map-container {
-			background-color: #1a1a1a !important
+			background-color: var(--dark-bg) !important
 		}
 
 		/* 强制反转瓦片颜色：浅色底图 -> 深色底图，黑色文字 -> 白色文字 */
@@ -1807,7 +1843,7 @@
 		/* 修正 Leaflet Popup 在夜间模式下的样式 */
 		html.dark-mode .leaflet-popup-content-wrapper,
 		html.dark-mode .leaflet-popup-tip {
-			background: #2a2a2a !important;
+			background: var(--dark-panel) !important;
 			color: #fff !important;
 			box-shadow: 0 3px 14px rgba(0, 0, 0, 0.4) !important;
 		}
@@ -3522,13 +3558,13 @@
 		}
 
 		html.dark-mode {
-			--bg-primary: #1a1a1a;
+			--bg-primary: var(--dark-bg);
 			--bg-secondary: #0f0d0a;
-			--text-primary: #e5e5e5;
-			--text-secondary: #a0a0a0;
+			--text-primary: var(--dark-heading);
+			--text-secondary: var(--dark-sub);
 			--border-color: #333333;
 			--border-light: rgba(255, 255, 255, 0.1);
-			--input-bg: #2a2a2a;
+			--input-bg: var(--dark-panel);
 			--input-border: #444444;
 			--overlay-bg: rgba(32, 32, 32, 0.7);
 			--blur-overlay: rgba(0, 0, 0, 0.8);
@@ -3617,11 +3653,11 @@
 		}
 
 		html.dark-mode thead {
-			background: #2a2a2a !important
+			background: var(--dark-panel) !important
 		}
 
 		html.dark-mode thead th {
-			background: #2a2a2a !important;
+			background: var(--dark-panel) !important;
 			color: var(--text-primary) !important;
 			border-color: #333333 !important;
 		}
@@ -3637,7 +3673,7 @@
 		html.dark-mode .social-link {
 			background: linear-gradient(135deg, rgba(42, 42, 42, 0.95) 0%, rgba(34, 34, 34, 0.9) 100%);
 			border-color: rgba(75, 75, 75, 0.6);
-			color: #e5e7eb;
+			color: var(--dark-text);
 			box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2), 0 1px 2px rgba(0, 0, 0, 0.15);
 		}
 
@@ -3711,7 +3747,7 @@
 		/* 版本弹窗 · 夜间：仅覆写令牌 + 少量必要的具体规则 */
 		html.dark-mode .modal.version-info-modal,
 		html.dark-mode .modal.version-changelog-modal {
-			--vp-surface: #1a1a1a;
+			--vp-surface: var(--dark-bg);
 			--vp-surface-2: #212121;
 			--vp-surface-3: #282828;
 			--vp-ink-1: #f2f2f2;
@@ -3796,12 +3832,12 @@
 
 		html.dark-mode .btn-mode-toggle {
 			background: #f3f4f6;
-			color: #1f2937;
+			color: var(--dark-surface);
 			box-shadow: 0 4px 15px rgba(243, 244, 246, 0.3)
 		}
 
 		html.dark-mode .btn-mode-toggle:hover {
-			background: #e5e7eb;
+			background: var(--dark-text);
 			transform: translateY(-2px);
 			box-shadow: 0 6px 25px rgba(243, 244, 246, 0.4);
 		}
@@ -3866,7 +3902,7 @@
 		html.dark-mode .module-title .collapse-icon {
 			background: rgba(255, 255, 255, 0.04);
 			border-color: rgba(255, 255, 255, 0.12);
-			fill: #a0a0a0;
+			fill: var(--dark-sub);
 		}
 
 		html.dark-mode .module-title:not(.non-collapsible):hover .collapse-icon {
@@ -4067,7 +4103,7 @@
 		}
 
 		html.dark-mode .module-icon {
-			color: var(--ic-dark, #9ca3af);
+			color: var(--ic-dark, var(--dark-muted));
 			background: rgba(var(--ic-rgb, 107, 114, 128), 0.16);
 			border-color: rgba(var(--ic-rgb, 107, 114, 128), 0.34);
 			box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
@@ -4235,7 +4271,7 @@
 
 		html.dark-mode .proxyip-input-box #proxyIP.proxyip-auto-mode::placeholder,
 		html.dark-mode .ech-picker-box>input[type="text"].ech-auto-mode::placeholder {
-			color: var(--text-secondary, #9ca3af);
+			color: var(--text-secondary, var(--dark-muted));
 		}
 
 		/* ========== PROXYIP 预设下拉（自绘面板，替代原生 select） ========== 面板由 JS portal 到 document.body 下：.module 卡片的 backdrop-filter 会创建 层叠上下文，面板留在卡片内时 z-index 再大也会被后续兄弟卡片盖住； 面板改 position:fixed，left/top/width 由 JS 依据输入框 rect 实时计算； z-index 取 500：浮于卡片之上，远低于模态遮罩 .modal-overlay 的 2000000000 级 */
@@ -4569,7 +4605,7 @@
 		html.dark-mode #tgEasterEggModal .tg-proxy-metavalue,
 		html.dark-mode #tgEasterEggModal .tg-proxy-field-label,
 		html.dark-mode #tgEasterEggModal .tg-proxy-input {
-			color: #e5e5e5;
+			color: var(--dark-heading);
 		}
 
 		html.dark-mode .proxyip-picker-item.recommended .proxyip-picker-name {
@@ -4577,7 +4613,7 @@
 		}
 
 		html.dark-mode .proxyip-picker-domain {
-			color: #a0a0a0
+			color: var(--dark-sub)
 		}
 
 		html.dark-mode .proxyip-picker-check {
@@ -6246,17 +6282,17 @@
 
 		html.dark-mode #tgEasterEggModal .modal {
 			background: var(--bg-secondary);
-			border-color: #333;
+			border-color: var(--dark-line);
 			box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
 		}
 
 		html.dark-mode #tgEasterEggModal .tg-proxy-sheet {
 			background: var(--bg-secondary);
-			color: #e5e5e5
+			color: var(--dark-heading)
 		}
 
 		html.dark-mode #tgEasterEggModal .tg-proxy-head {
-			border-bottom-color: #333;
+			border-bottom-color: var(--dark-line);
 			background: linear-gradient(135deg, rgba(250, 171, 65, 0.14), rgba(42, 171, 238, 0.16) 72%);
 		}
 
@@ -6267,7 +6303,7 @@
 		html.dark-mode #tgEasterEggModal .tg-proxy-credit,
 		html.dark-mode #tgEasterEggModal .tg-proxy-field-hint,
 		html.dark-mode #tgEasterEggModal .tg-proxy-close {
-			color: #a0a0a0;
+			color: var(--dark-sub);
 		}
 
 		html.dark-mode #tgEasterEggModal .tg-proxy-credit-link {
@@ -6282,28 +6318,28 @@
 
 		html.dark-mode #tgEasterEggModal .tg-proxy-field-inputwrap {
 			border-color: #444;
-			background: #2a2a2a
+			background: var(--dark-panel)
 		}
 
 		html.dark-mode #tgEasterEggModal .tg-proxy-copy {
 			border-left-color: #444;
 			background: rgba(255, 255, 255, 0.04);
-			color: #a0a0a0;
+			color: var(--dark-sub);
 		}
 
 		html.dark-mode #tgEasterEggModal .tg-proxy-close:hover {
 			border-color: #444;
 			background: rgba(255, 255, 255, 0.08);
-			color: #e5e5e5;
+			color: var(--dark-heading);
 		}
 
 		html.dark-mode #tgEasterEggModal .tg-proxy-foot {
-			border-top-color: #333;
+			border-top-color: var(--dark-line);
 			background: rgba(255, 255, 255, 0.02)
 		}
 
 		html.dark-mode #tgEasterEggModal .tg-proxy-qrtile {
-			border-color: #333;
+			border-color: var(--dark-line);
 			background: #ffffff;
 			box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
 		}
@@ -7068,12 +7104,12 @@
 			}
 
 			html.dark-mode .chain-proxy-modal .chain-proxy-buttons {
-				background: var(--bg-secondary, #1a1a1a)
+				background: var(--bg-secondary, var(--dark-bg))
 			}
 		}
 
 		html.dark-mode .chain-proxy-modal .chain-proxy-buttons {
-			background: var(--bg-secondary, #1a1a1a)
+			background: var(--bg-secondary, var(--dark-bg))
 		}
 
 		.chain-source-option:focus-visible,
@@ -8480,7 +8516,7 @@
 		}
 
 		html.dark-mode .proxyip-route-node {
-			background: #1f2937;
+			background: var(--dark-surface);
 			border-color: #334155
 		}
 
@@ -8675,7 +8711,7 @@
 
 		html.dark-mode .chain-proxy-modal .btn-verify-api:disabled,
 		html.dark-mode .chain-proxy-modal .btn-chain-add:disabled {
-			background: linear-gradient(135deg, #4b5563 0, #374151 100%);
+			background: linear-gradient(135deg, #4b5563 0, var(--dark-border) 100%);
 			color: rgba(255, 255, 255, 0.78);
 		}
 
@@ -9509,7 +9545,7 @@
 		}
 
 		html.dark-mode #subAPISelect {
-			background-color: #1f2937;
+			background-color: var(--dark-surface);
 			color: #f3f4f6;
 			border-color: #4b5563
 		}
@@ -9549,7 +9585,7 @@
 			--warn: #b45309;
 			--warn-bg: #fffbeb;
 			--warn-line: #fde68a;
-			--redact: #1f2937;
+			--redact: var(--dark-surface);
 			--shadow: 0 30px 70px rgba(16, 24, 40, .18), 0 0 0 1px rgba(16, 24, 40, .06);
 			container-type: inline-size;
 			width: min(1000px, calc(100vw - 32px));
@@ -11560,8 +11596,8 @@
 			--cf-track: rgba(255, 255, 255, 0.10);
 			--cf-line: rgba(255, 255, 255, 0.13);
 			--cf-surface: rgba(255, 255, 255, 0.05);
-			--cf-ink: #e5e5e5;
-			--cf-ink-2: #a0a0a0;
+			--cf-ink: var(--dark-heading);
+			--cf-ink-2: var(--dark-sub);
 			--st: #34d399;
 			--st-bg: rgba(52, 211, 153, 0.12);
 			--st-bd: rgba(52, 211, 153, 0.28);
@@ -12358,8 +12394,8 @@
 		}
 
 		html.dark-mode .ip-detail-source-tag {
-			color: #9ca3af;
-			-webkit-text-fill-color: #9ca3af
+			color: var(--dark-muted);
+			-webkit-text-fill-color: var(--dark-muted)
 		}
 
 		.ip-detail-close {
@@ -12405,7 +12441,7 @@
 		}
 
 		html.dark-mode .ip-detail-map-container {
-			background: #1a1a1a;
+			background: var(--dark-bg);
 			border-bottom-color: rgba(255, 255, 255, 0.05)
 		}
 
@@ -12479,7 +12515,7 @@
 		}
 
 		html.dark-mode .ip-detail-label {
-			color: #9ca3af
+			color: var(--dark-muted)
 		}
 
 		.ip-detail-value {
@@ -12490,7 +12526,7 @@
 		}
 
 		html.dark-mode .ip-detail-value {
-			color: #e5e7eb
+			color: var(--dark-text)
 		}
 
 		/* Status & Badges - More vibrant for risk assessment */
@@ -12574,7 +12610,7 @@
 		html.dark-mode .leaflet-popup-content-wrapper {
 			background: rgba(31, 41, 55, 0.8) !important;
 			border-color: rgba(255, 255, 255, 0.1);
-			color: #e5e7eb !important;
+			color: var(--dark-text) !important;
 		}
 
 		.leaflet-popup-tip {
@@ -13454,7 +13490,7 @@
 		}
 
 		html.dark-mode .latency-card:hover .latency-card-icon-wrapper {
-			background: #333
+			background: var(--dark-line)
 		}
 
 		.latency-card-icon-wrapper svg {
@@ -17322,8 +17358,8 @@
 		html.dark-mode .nw-shell,
 		html.dark-mode .nw-confirm {
 			background: rgba(39, 39, 39, .95);
-			border-color: #333;
-			color: #e5e5e5
+			border-color: var(--dark-line);
+			color: var(--dark-heading)
 		}
 
 		html.dark-mode .nw-hd-txt h3,
@@ -17343,7 +17379,7 @@
 		html.dark-mode .nw-res-sub,
 		html.dark-mode .nw-cf-desc,
 		html.dark-mode .nw-yn-row>p {
-			color: #a0a0a0;
+			color: var(--dark-sub);
 		}
 
 		html.dark-mode .nw-mark,
@@ -17359,17 +17395,17 @@
 		html.dark-mode .nw-prog,
 		html.dark-mode .nw-seg {
 			background: rgba(255, 255, 255, .06);
-			border-color: #333
+			border-color: var(--dark-line)
 		}
 
 		html.dark-mode .nw-foot {
 			background: rgba(39, 39, 39, .95);
-			border-top-color: #333
+			border-top-color: var(--dark-line)
 		}
 
 		html.dark-mode .nw-x:hover {
 			background: rgba(255, 255, 255, .08);
-			color: #e5e5e5
+			color: var(--dark-heading)
 		}
 
 		html.dark-mode .nw-choice,
@@ -17398,7 +17434,7 @@
 		html.dark-mode .nw-choice-ic,
 		html.dark-mode .nw-tag {
 			background: rgba(255, 255, 255, .08);
-			color: #a0a0a0
+			color: var(--dark-sub)
 		}
 
 		html.dark-mode .nw-choice-check {
@@ -17407,7 +17443,7 @@
 		}
 
 		html.dark-mode .nw-seg-btn:hover {
-			color: #e5e5e5
+			color: var(--dark-heading)
 		}
 
 		html.dark-mode .nw-seg-btn[aria-pressed="true"] {
@@ -17419,12 +17455,12 @@
 		html.dark-mode .nw-note {
 			background: rgba(255, 255, 255, .04);
 			border-color: #2f2f2f;
-			color: #a0a0a0
+			color: var(--dark-sub)
 		}
 
 		html.dark-mode .nw-status {
 			background: rgba(255, 255, 255, .04);
-			border-color: #333;
+			border-color: var(--dark-line);
 			color: #d1d5db
 		}
 
@@ -17455,12 +17491,12 @@
 
 		html.dark-mode .nw-btn-primary:disabled {
 			background: rgba(255, 255, 255, .08);
-			color: #a0a0a0
+			color: var(--dark-sub)
 		}
 
 		html.dark-mode .nw-btn-ghost {
 			background: rgba(255, 255, 255, .06);
-			color: #a0a0a0
+			color: var(--dark-sub)
 		}
 
 		html.dark-mode .nw-btn-ghost:hover {
@@ -17469,7 +17505,7 @@
 		}
 
 		html.dark-mode .nw-btn-text {
-			color: #a0a0a0
+			color: var(--dark-sub)
 		}
 
 		html.dark-mode .nw-btn-text:hover {
@@ -17479,7 +17515,7 @@
 
 		html.dark-mode .nw-rating {
 			background: rgba(255, 255, 255, .045);
-			border-color: #333
+			border-color: var(--dark-line)
 		}
 
 		html.dark-mode .nw-dim-track {
@@ -17487,7 +17523,7 @@
 		}
 
 		html.dark-mode .nw-dim>i {
-			color: #a0a0a0
+			color: var(--dark-sub)
 		}
 
 		html.dark-mode .nw-dim>em {
@@ -17507,11 +17543,11 @@
 		}
 
 		html.dark-mode .nw-rating-overall {
-			border-left-color: #333
+			border-left-color: var(--dark-line)
 		}
 
 		html.dark-mode .nw-rating-overall>i {
-			color: #a0a0a0
+			color: var(--dark-sub)
 		}
 
 		html.dark-mode .nw-tpl-id,
@@ -17544,7 +17580,7 @@
 		}
 
 		html.dark-mode .nw-cf-target .t-meta {
-			color: #a0a0a0
+			color: var(--dark-sub)
 		}
 
 		html.dark-mode .nw-fab:focus-visible {
@@ -17743,12 +17779,12 @@
 			--hc-brand-line: rgba(246, 130, 31, .36);
 			--hc-surface: rgba(39, 39, 39, .95);
 			--hc-surface-2: rgba(255, 255, 255, .04);
-			--hc-line: #333;
+			--hc-line: var(--dark-line);
 			--hc-line-2: #2c2c2c;
 			--hc-ink: #f7f7f7;
-			--hc-ink-2: #e5e5e5;
+			--hc-ink-2: var(--dark-heading);
 			--hc-ink-3: #c3c7cd;
-			--hc-muted: #a0a0a0;
+			--hc-muted: var(--dark-sub);
 			--hc-muted-2: #6f6f6f;
 			--hc-chip: rgba(255, 255, 255, .08);
 		}
@@ -18829,7 +18865,7 @@
 
 			<!-- 网络信息模块 -->
 			<div class="module network-detail-collapsed">
-				<div class="module-title" onclick="toggleNetworkModule(this)">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleNetworkModule(this)">
 					<span class="module-icon module-icon--network" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
 							stroke-linecap="round" stroke-linejoin="round">
@@ -18933,7 +18969,7 @@
 
 			<!-- 首页信息管理模块 -->
 			<div class="module collapsed" id="grzyModule">
-				<div class="module-title" onclick="toggleModule(this)">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this)">
 					<span class="module-label">🏠 首页信息管理</span>
 					<svg class="collapse-icon" viewBox="0 0 24 24">
 						<path d="M7 10l5 5 5-5z" />
@@ -19023,7 +19059,7 @@
 
 			<!-- 模块1: 订阅链接 -->
 			<div class="module collapsed">
-				<div class="module-title" onclick="toggleModule(this)">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this)">
 					<span class="module-icon module-icon--link" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
 							stroke-linecap="round" stroke-linejoin="round">
@@ -19111,7 +19147,7 @@
 
 			<!-- 模块2: 编辑订阅生成 -->
 			<div class="module collapsed" id="preferredSubscriptionModule">
-				<div class="module-title" onclick="toggleModule(this)">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this)">
 					<span class="module-icon module-icon--bolt" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
 							stroke-linecap="round" stroke-linejoin="round">
@@ -19226,7 +19262,7 @@
 
 			<!-- 模块3: 详细配置信息 -->
 			<div class="module collapsed advanced-module mode-always-visible">
-				<div class="module-title" onclick="toggleModule(this)">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this)">
 					<span class="module-icon module-icon--config" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
 							stroke-linecap="round" stroke-linejoin="round">
@@ -19449,7 +19485,7 @@
 
 			<!-- 模块3.5: ECH 设置(实验性质) -->
 			<div class="module collapsed advanced-module mode-always-visible" id="echModule" style="display: none;">
-				<div class="module-title" onclick="toggleModule(this)">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this)">
 					<span class="module-icon module-icon--ech" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
 							stroke-linecap="round" stroke-linejoin="round">
@@ -19548,7 +19584,7 @@
 
 			<!-- 模块4: 反代落地设置 -->
 			<div class="module collapsed advanced-module">
-				<div class="module-title" onclick="toggleModule(this)">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this)">
 					<span class="module-icon module-icon--cdn" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
 							stroke-linecap="round" stroke-linejoin="round">
@@ -20030,7 +20066,7 @@
 
 			<!-- 模块5: 订阅转换配置 -->
 			<div class="module collapsed advanced-module">
-				<div class="module-title" onclick="toggleModule(this)">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this)">
 					<span class="module-icon module-icon--convert" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
 							stroke-linecap="round" stroke-linejoin="round">
@@ -20155,7 +20191,7 @@
 
 			<!-- 模块6: 消息通知设置 -->
 			<div class="module collapsed advanced-module">
-				<div class="module-title" onclick="toggleModule(this)">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this)">
 					<span class="module-icon module-icon--notify" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
 							stroke-linecap="round" stroke-linejoin="round">
@@ -20215,7 +20251,7 @@
 
 			<!-- 模块7: 查看所有日志 -->
 			<div class="module collapsed advanced-module">
-				<div class="module-title" onclick="toggleModule(this); loadLogsOnExpand(this)">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this); loadLogsOnExpand(this)">
 					<span class="module-icon module-icon--log" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
 							stroke-linecap="round" stroke-linejoin="round">
@@ -20482,7 +20518,7 @@
 	<!-- 版本信息气泡 -->
 	<div class="modal-overlay" id="versionInfoModal" onclick="closeVersionInfoModal(event)">
 		<div class="modal version-info-modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeVersionInfoModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeVersionInfoModal()" aria-label="关闭">×</button>
 			<div class="version-modal-hd">
 				<div class="version-modal-hd-ic" aria-hidden="true">🚀</div>
 				<div class="version-modal-hd-tx">
@@ -20595,7 +20631,7 @@
 	<!-- 更新日志弹窗 -->
 	<div class="modal-overlay" id="versionChangelogModal" onclick="closeVersionChangelogModal(event)">
 		<div class="modal version-changelog-modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeVersionChangelogModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeVersionChangelogModal()" aria-label="关闭">×</button>
 			<div class="version-modal-hd">
 				<div class="version-modal-hd-ic" aria-hidden="true">📜</div>
 				<div class="version-modal-hd-tx">
@@ -20638,7 +20674,7 @@
 	<!-- 跳过证书验证警告弹窗 -->
 	<div class="modal-overlay" id="skipVerifyWarningModal" onclick="closeSkipVerifyWarning(event)">
 		<div class="modal skipverify-warning-modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeSkipVerifyWarning()">×</button>
+			<button type="button" class="modal-close" onclick="closeSkipVerifyWarning()" aria-label="关闭">×</button>
 			<div class="skipverify-header">
 				<div class="skipverify-icon">⚠️</div>
 				<h2 class="skipverify-title">关于 跳过证书验证</h2>
@@ -20665,7 +20701,7 @@
 	<!-- ALPN 协议协商警告弹窗 -->
 	<div class="modal-overlay" id="alpnWarningModal" onclick="closeALPNWarningModal(event)">
 		<div class="modal alpn-warning-modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeALPNWarningModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeALPNWarningModal()" aria-label="关闭">×</button>
 			<div class="alpn-header">
 				<div class="alpn-icon">⚠️</div>
 				<h2 class="alpn-title">关于 ALPN 协议协商</h2>
@@ -20688,7 +20724,7 @@
 	<!-- ECH×指纹冲突弹窗 -->
 	<div class="modal-overlay" id="echConflictModal" onclick="closeECHConflictModal(event)">
 		<div class="modal ech-conflict-modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeECHConflictModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeECHConflictModal()" aria-label="关闭">×</button>
 			<div class="ech-header">
 				<div class="ech-icon">⚠️</div>
 				<h2 class="ech-title">ECH 与浏览器指纹冲突</h2>
@@ -20753,7 +20789,7 @@
 	<!-- 日志查看弹窗 -->
 	<div class="modal-overlay" id="logsModal">
 		<div class="modal logs-modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeLogsModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeLogsModal()" aria-label="关闭">×</button>
 			<h2 class="logs-modal-title">📋 所有操作日志</h2>
 			<div id="allLogsContainer" class="logs-all-container"></div>
 			<button type="button" class="btn btn-primary btn-close-modal" onclick="closeLogsModal()">关闭</button>
@@ -20763,7 +20799,7 @@
 	<!-- 订阅转换后端设置弹窗 -->
 	<div class="modal-overlay" id="subAPIModal">
 		<div class="modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeSubAPIModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeSubAPIModal()" aria-label="关闭">×</button>
 			<h2 class="subapi-modal-title">⚙️ 订阅转换后端</h2>
 			<div class="form-group subapi-form-group">
 				<label>订阅转换后端</label>
@@ -20788,7 +20824,7 @@
 	<!-- TelegramBot 通知设置弹窗 -->
 	<div class="modal-overlay" id="telegramConfigModal">
 		<div class="modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeTelegramConfigModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeTelegramConfigModal()" aria-label="关闭">×</button>
 			<h2 class="subapi-modal-title">🤖 TelegramBot 通知参数配置</h2>
 			<div class="form-group subapi-form-group">
 				<label>Bot Token</label>
@@ -20813,7 +20849,7 @@
 	<!-- Cloudflare 通知设置弹窗 -->
 	<div class="modal-overlay" id="cloudflareConfigModal">
 		<div class="modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeCloudflareConfigModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeCloudflareConfigModal()" aria-label="关闭">×</button>
 			<h2 class="subapi-modal-title">☁️ Workers/Pages 可用请求数统计</h2>
 
 			<!-- 请求方案选择 -->
@@ -23029,8 +23065,8 @@
 				</div>
 
 				<p class="bestcf-credit">
-					© BestCF · 在线优选得以实现，离不开巨人的肩膀。感谢 <a href="https://t.me/Six00NotLao" target="_blank"
-						rel="noopener noreferrer">@600不是佬</a>、@ktff、@Lfreea、<a href="https://hidoha.net" target="_blank"
+					© BestCF · 在线优选得以实现，离不开巨人的肩膀。感谢 <a href="https://t.me/Six00NotLao" target="_blank" rel="noopener"
+						rel="noopener noreferrer">@600不是佬</a>、@ktff、@Lfreea、<a href="https://hidoha.net" target="_blank" rel="noopener"
 						rel="noopener noreferrer">HiDNS</a> 的探索与贡献。
 				</p>
 			</main>
@@ -25632,7 +25668,7 @@
 	<!-- API优选模态框 -->
 	<div class="modal-overlay" id="apiOptimizeModal">
 		<div class="modal api-optimize-modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeAPIOptimizeModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeAPIOptimizeModal()" aria-label="关闭">×</button>
 			<h2 class="api-optimize-modal-title">🔌 订阅接口</h2>
 
 			<!-- API URL 输入 -->
@@ -25808,7 +25844,7 @@
 	<!-- 代理验证模态框 -->
 	<div class="modal-overlay" id="proxyVerificationModal">
 		<div class="modal" id="proxyVerificationContent" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeProxyVerificationModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeProxyVerificationModal()" aria-label="关闭">×</button>
 
 			<h2 id="proxyVerificationTitle"
 				style="margin-bottom: 20px; font-size: 18px; font-weight: 600; text-align: center;"></h2>
@@ -25880,7 +25916,7 @@
 	<!-- ProxyIP 帮助科普弹窗 -->
 	<div class="modal-overlay" id="proxyIPHelpModal" onclick="closeProxyIPHelpModal(event)">
 		<div class="modal proxyip-help-modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeProxyIPHelpModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeProxyIPHelpModal()" aria-label="关闭">×</button>
 
 			<!-- 小白说明 -->
 			<div id="proxyIPHelpSimple" style="display: block;">
@@ -26336,14 +26372,14 @@
 
 					<div class="sec">对一下你的客户端</div>
 					<div class="clients">
-						<a class="client" href="https://github.com/2dust/v2rayN/releases" target="_blank"
+						<a class="client" href="https://github.com/2dust/v2rayN/releases" target="_blank" rel="noopener"
 							rel="noopener">
 							<span>Windows</span>
 							<strong>v2rayN</strong>
 							<em>≥ v7.17.0</em>
 							<small>低于这个版本请先升级</small>
 						</a>
-						<a class="client" href="https://github.com/2dust/v2rayNG/releases" target="_blank"
+						<a class="client" href="https://github.com/2dust/v2rayNG/releases" target="_blank" rel="noopener"
 							rel="noopener">
 							<span>Android</span>
 							<strong>v2rayNG</strong>
@@ -26449,7 +26485,7 @@
 										<path d="m12.5 6 6 6-6 6" />
 									</svg>
 								</a>
-								<a class="btn ghost" href="https://github.com/CMToolbox/SNI-Tap" target="_blank"
+								<a class="btn ghost" href="https://github.com/CMToolbox/SNI-Tap" target="_blank" rel="noopener"
 									rel="noopener">
 									项目地址
 									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
@@ -26504,7 +26540,7 @@
 
 			<!-- 底部 -->
 			<div class="dlg-foot">
-				<span class="hint">完整教程在博文：<a href="https://blog.cmliussss.com/p/CheckECH/" target="_blank"
+				<span class="hint">完整教程在博文：<a href="https://blog.cmliussss.com/p/CheckECH/" target="_blank" rel="noopener"
 						rel="noopener">如何验证节点是否真的开启了 ECH</a></span>
 				<button type="button" class="btn btn-primary btn-close-modal" onclick="closeECHHelpModal()">关闭</button>
 			</div>
@@ -26514,7 +26550,7 @@
 	<!-- 订阅鉴权与 UUID 说明弹窗 -->
 	<div class="modal-overlay" id="authTokenHelpModal" onclick="closeAuthTokenHelpModal(event)">
 		<div class="modal auth-help-modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeAuthTokenHelpModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeAuthTokenHelpModal()" aria-label="关闭">×</button>
 			<h2 id="authTokenHelpTitle" class="auth-help-title"></h2>
 			<div class="api-docs">
 				<!-- TOKEN 说明 -->
@@ -26856,7 +26892,7 @@
 	<!-- 路径模板配置弹窗 -->
 	<div class="modal-overlay" id="pathTemplateConfigModal" onclick="closePathTemplateConfigModal(event)">
 		<div class="modal" onclick="event.stopPropagation()" style="max-width: 500px;">
-			<button type="button" class="modal-close" onclick="closePathTemplateConfigModal()">×</button>
+			<button type="button" class="modal-close" onclick="closePathTemplateConfigModal()" aria-label="关闭">×</button>
 			<h2 class="path-template-modal-title">⚙️ 路径模板配置</h2>
 
 			<div class="path-template-hint"
@@ -27107,14 +27143,14 @@
 	<!-- gRPC 功能提示弹窗 -->
 	<div class="modal-overlay" id="transportGrpcModal" onclick="closeTransportGrpcModal(event)">
 		<div class="modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="hideTransportGrpcTooltip()">×</button>
+			<button type="button" class="modal-close" onclick="hideTransportGrpcTooltip()" aria-label="关闭">×</button>
 			<div class="grpc-modal-body">
 				<h2 class="grpc-modal-title">⚠️ gRPC 功能提示</h2>
 				<p class="grpc-modal-desc">当前你选择了 <strong>XHTTP</strong> 或 <strong>gRPC</strong> 传输协议，使用前请确认以下两点：</p>
 				<ol class="grpc-modal-list">
 					<li>项目必须部署在 <strong>Workers</strong>（不是 Pages）。</li>
 					<li>
-						点击前往 <a class="grpc-modal-link" href="https://dash.cloudflare.com/?to=/:account/:zone/network" target="_blank"
+						点击前往 <a class="grpc-modal-link" href="https://dash.cloudflare.com/?to=/:account/:zone/network" target="_blank" rel="noopener"
 							rel="noopener noreferrer">Cloudflare 域名面板</a> 为对应域名开启
 						<strong>gRPC</strong>，否则节点可能无法连接。
 						<div class="grpc-modal-path sstls-modal-path">
@@ -27142,7 +27178,7 @@
 	<!-- ssTLS 关闭确认弹窗 -->
 	<div class="modal-overlay" id="ssTLSDisableModal" onclick="closeSSTLSDisableModal(event)">
 		<div class="modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="cancelDisableSSTLS()">×</button>
+			<button type="button" class="modal-close" onclick="cancelDisableSSTLS()" aria-label="关闭">×</button>
 			<div style="text-align: center; padding: 20px 0;">
 				<h2 style="color: #f44336; margin: 0 0 16px 0; font-size: 22px; font-weight: 700;">⚠️ 关闭 TLS传输层加密</h2>
 				<p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.6; text-align: left;">
@@ -27190,7 +27226,7 @@
 	<!-- HOSTS 检查提示弹窗 -->
 	<div class="modal-overlay" id="hostsMismatchModal" onclick="closeHostsMismatchModal(event)">
 		<div class="modal" onclick="event.stopPropagation()" style="max-width: 500px;">
-			<button type="button" class="modal-close" onclick="closeHostsMismatchModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeHostsMismatchModal()" aria-label="关闭">×</button>
 			<div style="text-align: center; padding: 20px 0;">
 				<h2 style="color: #f44336; margin: 0 0 16px 0; font-size: 22px; font-weight: 700;">⚠️ 域名配置提示</h2>
 				<p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.6; text-align: left;">
@@ -27221,7 +27257,7 @@
 	<!-- 连接复用（XHTTP xmux 参数）详细设置弹窗 -->
 	<div class="modal-overlay" id="xmuxModal" onclick="closeXmuxModal(event)">
 		<div class="modal xmux-modal" onclick="event.stopPropagation()">
-			<button type="button" class="modal-close" onclick="closeXmuxModal()">×</button>
+			<button type="button" class="modal-close" onclick="closeXmuxModal()" aria-label="关闭">×</button>
 			<h2 class="subapi-modal-title xmux-modal-title">🔗 连接复用详细设置</h2>
 			<p class="xmux-modal-subtitle">仅 XHTTP 传输协议生效。除「保活心跳间隔」外，其余参数都支持整数或范围写法（如 16-32，客户端每次从中随机取值）。</p>
 
@@ -27230,7 +27266,7 @@
 				秒，均随机）；一旦填写其中<strong>任意一项</strong>，其余项的 0 就表示「不限制」。<br>
 				范围写法形如 <strong>16-32</strong>，表示客户端每次从区间内随机取一个整数。<br>
 				官方文档：<a href="https://xtls.github.io/config/transports/xhttp.html" target="_blank" rel="noopener">XHTTP
-					传输配置</a> · <a href="https://github.com/XTLS/Xray-core/discussions/4113" target="_blank"
+					传输配置</a> · <a href="https://github.com/XTLS/Xray-core/discussions/4113" target="_blank" rel="noopener"
 					rel="noopener">XHTTP: Beyond REALITY（XMUX 参数说明）</a>
 			</div>
 
@@ -27537,7 +27573,7 @@
 							<span class="nw-q-hint">XHTTP前置条件</span>
 						</div>
 						<div class="nw-yn-row">
-							<p>点击前往 <a class="grpc-modal-link" href="https://dash.cloudflare.com/" target="_blank"
+							<p>点击前往 <a class="grpc-modal-link" href="https://dash.cloudflare.com/" target="_blank" rel="noopener"
 							rel="noopener noreferrer">Cloudflare 域名面板</a> 为对应域名开启 gRPC。</p>
 							<div class="nw-seg" role="group" aria-label="是否开启 gRPC" data-seg="grpc">
 								<button type="button" class="nw-seg-btn" data-val="0" aria-pressed="true"
@@ -27668,6 +27704,14 @@
 		let currentConfig = {};
 		let originalConfig = {};
 		let modifiedSections = new Set();
+		// 未保存修改离开提醒：刷新/关闭/后退时浏览器原生提示，防误触丢配置
+		window.addEventListener('beforeunload', function (event) {
+			const grzyDirty = (typeof grzyModifiedFields !== 'undefined') && grzyModifiedFields.size > 0;
+			if (modifiedSections.size > 0 || grzyDirty) {
+				event.preventDefault();
+				event.returnValue = '';
+			}
+		});
 		let subConfigData = null;
 		let hasMultipleHosts = false; // 标记是否存在多个 HOSTS
 		let isLowPerformanceMode = false;
@@ -28262,6 +28306,11 @@
 				sessionId === latencyTestSessionId &&
 				latencySiteLatencies[siteName].length < latencyTestConfig.count
 			) {
+				// 页面隐藏时暂停初始轮次请求，恢复可见继续
+				while (document.hidden && latencyTestActive && sessionId === latencyTestSessionId) {
+					await new Promise(resolve => setTimeout(resolve, 1000));
+				}
+				if (!latencyTestActive || sessionId !== latencyTestSessionId) return;
 				const latency = await testLatency(site);
 				if (!latencyTestActive || sessionId !== latencyTestSessionId) return;
 
@@ -28279,11 +28328,12 @@
 
 			latencySiteIntervals[siteName] = setInterval(async () => {
 				if (
+					document.hidden ||
 					!latencyTestActive ||
 					sessionId !== latencyTestSessionId ||
 					latencySiteUpdateInProgress[siteName]
 				) {
-					return;
+					return; // 页面切到后台时暂停请求，恢复可见后自动继续
 				}
 
 				latencySiteUpdateInProgress[siteName] = true;
@@ -29490,7 +29540,7 @@
 			}
 
 			function escapeHtml(str) {
-				return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+				return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
 			}
 
 			// 按需切分文本：value 不变时复用同一个行数组实例，
@@ -31799,6 +31849,8 @@
 
 		function toggleModule(titleEl) {
 			const module = titleEl.parentElement;
+			// 同步键盘无障碍展开状态（动画结束后以最终 class 为准，这里先按目标状态设置）
+			setTimeout(function () { titleEl.setAttribute('aria-expanded', module.classList.contains('collapsed') ? 'false' : 'true'); }, 0);
 			const content = module.querySelector('.module-content');
 
 			// If there's no collapsible content, just toggle the class
@@ -31843,6 +31895,7 @@
 		// 网络信息模块的折叠/展开函数
 		function toggleNetworkModule(titleEl) {
 			const module = titleEl.parentElement;
+			setTimeout(function () { titleEl.setAttribute('aria-expanded', module.classList.contains('network-detail-collapsed') ? 'false' : 'true'); }, 0);
 			const content = document.getElementById('network-module-content');
 			const icon = titleEl.querySelector('.collapse-icon');
 
@@ -32377,15 +32430,16 @@
 			host.appendChild(tip);
 		}
 
-		function tgEggRenderQR(text) {
+		async function tgEggRenderQR(text) {
 			const host = document.getElementById('tgEasterEggQr');
 			if (!host) return;
 			host.innerHTML = '';
 			host.classList.remove('is-fallback');
 
-			// QRCode 是异步加载的，缺席时只降级，绝不抛错打断弹窗
+			// 二维码组件懒加载：首次打开时才加载，失败只降级，绝不抛错打断弹窗
+			if (typeof QRCode === 'undefined' && window.__cdnLibs) await window.__cdnLibs.ensure('qrcode');
 			if (typeof QRCode === 'undefined') {
-				tgEggShowQRFallback(host, '二维码组件未加载，请复制下方链接导入');
+				tgEggShowQRFallback(host, '二维码组件加载失败，请复制下方链接导入');
 				return;
 			}
 
@@ -32879,11 +32933,11 @@
 			}
 		}
 
-		function showQRCode(elementId) {
-			// QRCode 变成异步到达：用户点得快、或全部镜像都失败时它可能缺席。
-			// 不挡一下，下面 QRCode.CorrectLevel 会抛 ReferenceError 把整个弹窗流程打断。
+		async function showQRCode(elementId) {
+			// 二维码组件懒加载：首次点击时才加载，失败给出中文提示
+			if (typeof QRCode === 'undefined' && window.__cdnLibs) await window.__cdnLibs.ensure('qrcode');
 			if (typeof QRCode === 'undefined') {
-				showToast('二维码组件加载失败，请检查网络后刷新重试', 'error');
+				showToast('二维码组件加载失败，请检查网络后重试', 'error');
 				return;
 			}
 
@@ -36319,7 +36373,7 @@
 				container.innerHTML = html;
 			} catch (error) {
 				const container = document.getElementById('logsContainer');
-				container.innerHTML = `<div style="text-align: center; padding: 20px; color: #ef4444;">加载日志失败: ${error.message}</div>`;
+				container.innerHTML = `<div style="text-align: center; padding: 20px; color: #ef4444;">加载日志失败: ${escapeHtml(error.message)}</div>`;
 			}
 		}
 
@@ -36504,7 +36558,7 @@
 					statusEl.style.background = 'linear-gradient(135deg, #ef4444 0, #dc2626 100%)';
 					statusEl.style.padding = '16px';
 					statusEl.style.borderRadius = '8px';
-					statusEl.innerHTML = `❌ <strong>代理无效</strong><br/><small style="opacity: 0.9;">${data.error || '未知错误'}</small>`;
+					statusEl.innerHTML = `❌ <strong>代理无效</strong><br/><small style="opacity: 0.9;">${escapeHtml(data.error || '未知错误')}</small>`;
 					document.getElementById('proxyConfirmBtn').disabled = true;
 					document.getElementById('proxyConfirmBtn').style.opacity = '0.5';
 				} else if (data.success === true) {
@@ -36571,7 +36625,7 @@
 				if (error.name === 'AbortError') {
 					statusEl.innerHTML = `❌ <strong>验证超时</strong><br/><small style="opacity: 0.9;">请求超过 10 秒无响应，请检查代理连接</small>`;
 				} else {
-					statusEl.innerHTML = `❌ <strong>验证失败</strong><br/><small style="opacity: 0.9;">${error.message}</small>`;
+					statusEl.innerHTML = `❌ <strong>验证失败</strong><br/><small style="opacity: 0.9;">${escapeHtml(error.message)}</small>`;
 				}
 
 				document.getElementById('proxyConfirmBtn').disabled = true;
@@ -37248,7 +37302,7 @@
 			// Leaflet 由 head 阻塞脚本改成了竞速注入器异步加载，260ms 后 L 不一定已在（原来靠阻塞语义保证），
 			// 所以这里挂到 ready 上补一次。ready 只 resolve 一次，回调里再判 window.L 才递归 → 最多重入一次。
 			if (typeof L === 'undefined') {
-				if (window.__cdnLibs) window.__cdnLibs.ready.then(function () { if (window.L) initChainLibMap(); });
+				if (window.__cdnLibs) window.__cdnLibs.ensure('leaflet').then(function () { if (window.L) initChainLibMap(); });
 				return null;   // 保留 return null：调用方以 falsy 判断是否继续建图
 			}
 			if (chainLibMapState.map) {
@@ -39282,7 +39336,7 @@
 				document.getElementById('telegramChatID').value = chatID;
 
 				statusEl.style.background = 'linear-gradient(135deg, #10b981 0, #059669 100%)';
-				statusEl.innerHTML = `✅ Chat ID: <strong>${chatID}</strong>（类型: ${foundMsg.chat.type}）<br><small style="opacity:0.9">已自动填入，请确认无误后点击保存</small>`;
+				statusEl.innerHTML = `✅ Chat ID: <strong>${escapeHtml(chatID)}</strong>（类型: ${escapeHtml(foundMsg.chat.type)}）<br><small style="opacity:0.9">已自动填入，请确认无误后点击保存</small>`;
 				statusEl.style.display = 'block';
 
 			} catch (error) {
@@ -42059,15 +42113,15 @@
 									<div class="ip-detail-section-title">📍 基本信息</div>
 									<div class="ip-detail-item" title="当前查询的公网 IP 地址，用于在互联网上唯一标识设备">
 										<span class="ip-detail-label">IP 地址</span>
-										<span class="ip-detail-value">${data.ip || '未知'}</span>
+										<span class="ip-detail-value">${escapeHtml(data.ip || '未知')}</span>
 									</div>
 									<div class="ip-detail-item" title="IP 地址的物理位置，通过 IP 地址段分配数据库推算得出，包括国家/地区、州省和城市信息">
 										<span class="ip-detail-label">地理位置</span>
-										<span class="ip-detail-value">${data.location?.country_code ? `[${data.location.country_code}]` : ''}${data.location?.country || ''} ${[data.location?.state, data.location?.city].filter(Boolean).join('/') || '未知'}</span>
+										<span class="ip-detail-value">${data.location?.country_code ? `[${escapeHtml(data.location.country_code)}]` : ''}${escapeHtml(data.location?.country || '')} ${escapeHtml([data.location?.state, data.location?.city].filter(Boolean).join('/') || '未知')}</span>
 									</div>
 									<div class="ip-detail-item" title="该 IP 地址所在地区使用的标准时区，格式为洲/城市，如 Asia/Shanghai">
 										<span class="ip-detail-label">时区</span>
-										<span class="ip-detail-value">${data.location?.timezone || '未知'}</span>
+										<span class="ip-detail-value">${escapeHtml(data.location?.timezone || '未知')}</span>
 									</div>
 									<div class="ip-detail-item" title="IP 的网络类型:【住宅】家庭宽带、【机房】数据中心或云服务器、【商用】企业专线。左侧为运营商分类，右侧为 ASN (自治系统)分类">
 										<span class="ip-detail-label">运营商 / ASN 类型</span>
@@ -42138,9 +42192,9 @@
 				const lng = parseFloat(data.location.longitude);
 
 				// 给 DOM 渲染留出一点点时间
-				setTimeout(() => {
-					// Leaflet 异步到达：极端情况下（镜像全挂）这里它还没加载好，跳过地图渲染即可，
-					// 不能让这个定时器里抛 ReferenceError 污染全局。
+				setTimeout(async () => {
+					// 地图组件懒加载：首次打开详情时才加载，失败跳过地图渲染即可
+					if (typeof L === 'undefined' && window.__cdnLibs) await window.__cdnLibs.ensure('leaflet');
 					if (typeof L === 'undefined') return;
 					const detailMap = L.map('ip-detail-map', {
 						zoomControl: false,
@@ -42156,23 +42210,23 @@
 					const popupHTML = `
 						<div class="ip-detail-popup-content">
 							<div class="ip-detail-popup-city">
-								${data.location?.city || data.location?.country || '位置'}
+								${escapeHtml(data.location?.city || data.location?.country || '位置')}
 							</div>
 							<div class="ip-detail-popup-item">
 								<span class="ip-detail-popup-label">国家:</span>
-								<span class="ip-detail-popup-value">[${data.location?.country_code || '-'}]${data.location?.country || '未知'}</span>
+								<span class="ip-detail-popup-value">[${escapeHtml(data.location?.country_code || '-')}]${escapeHtml(data.location?.country || '未知')}</span>
 							</div>
 							<div class="ip-detail-popup-item">
 								<span class="ip-detail-popup-label">落地IP:</span>
-								<span class="ip-detail-popup-value">${data.ip}</span>
+								<span class="ip-detail-popup-value">${escapeHtml(data.ip)}</span>
 							</div>
 							<div class="ip-detail-popup-item">
 								<span class="ip-detail-popup-label">ASN:</span>
-								<span class="ip-detail-popup-value">${data.asn?.asn || ''}</span>
+								<span class="ip-detail-popup-value">${escapeHtml(data.asn?.asn || '')}</span>
 							</div>
 							<div class="ip-detail-popup-item">
 								<span class="ip-detail-popup-label">运营商:</span>
-								<span class="ip-detail-popup-value">${data.company?.name || '未知'}</span>
+								<span class="ip-detail-popup-value">${escapeHtml(data.company?.name || '未知')}</span>
 							</div>
 						</div>
 					`;
@@ -42567,7 +42621,7 @@
 			// Leaflet 异步到达：未就绪时挂到 ready 上再试一次。ready 只 resolve 一次，
 			// 且回调里再判 window.L 才递归，故最多重入一次，不会无限递归。
 			if (typeof L === 'undefined') {
-				if (window.__cdnLibs) window.__cdnLibs.ready.then(function () { if (window.L) initProxyMap(type); });
+				if (window.__cdnLibs) window.__cdnLibs.ensure('leaflet').then(function () { if (window.L) initProxyMap(type); });
 				return;
 			}
 			const containerId = type === 'socks5' ? 'proxy-map-socks5' : (type === 'http' ? 'proxy-map-http' : (type === 'https' ? 'proxy-map-https' : null));
