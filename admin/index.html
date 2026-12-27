@@ -4187,6 +4187,14 @@
 			border-radius: 8px
 		}
 
+		/* 默认一言文案：按内容自适应高度，最多显示 5 行，超出在框内滚动 */
+		#grzy_defaultDescription {
+			line-height: 1.5;
+			min-height: calc(13px * 1.5 + 20px);
+			max-height: calc(13px * 1.5 * 5 + 20px);
+			overflow-y: auto;
+		}
+
 		.module .input-wrapper {
 			display: flex;
 			align-items: center;
@@ -18924,9 +18932,9 @@
 			</div>
 
 			<!-- 首页信息管理模块 -->
-			<div class="module">
+			<div class="module collapsed" id="grzyModule">
 				<div class="module-title" onclick="toggleModule(this)">
-					🏠 首页信息管理
+					<span class="module-label">🏠 首页信息管理</span>
 					<svg class="collapse-icon" viewBox="0 0 24 24">
 						<path d="M7 10l5 5 5-5z" />
 					</svg>
@@ -18976,7 +18984,7 @@
 					</div>
 					<div class="form-group">
 						<label for="grzy_defaultDescription">默认一言文案（HTML）</label>
-						<textarea id="grzy_defaultDescription" placeholder="默认显示的文字，支持 HTML 标签" style="font-size:13px; resize:none; min-height:24px;" rows="1" onchange="markGrzyModified('defaultDescription')" oninput="previewGrzy(); autoResizeTextarea(this)"></textarea>
+						<textarea id="grzy_defaultDescription" placeholder="默认显示的文字，支持 HTML 标签" style="font-size:13px; resize:none;" rows="1" onchange="markGrzyModified('defaultDescription')" oninput="previewGrzy(); autoResizeTextarea(this)"></textarea>
 					</div>
 					<div class="form-group">
 						<label for="grzy_hitokotoApi">一言 API 地址</label>
@@ -19014,7 +19022,7 @@
 			</div>
 
 			<!-- 模块1: 订阅链接 -->
-			<div class="module">
+			<div class="module collapsed">
 				<div class="module-title" onclick="toggleModule(this)">
 					<span class="module-icon module-icon--link" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -19102,8 +19110,8 @@
 			</div>
 
 			<!-- 模块2: 编辑订阅生成 -->
-			<div class="module" id="preferredSubscriptionModule">
-				<div class="module-title non-collapsible">
+			<div class="module collapsed" id="preferredSubscriptionModule">
+				<div class="module-title" onclick="toggleModule(this)">
 					<span class="module-icon module-icon--bolt" aria-hidden="true">
 						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
 							stroke-linecap="round" stroke-linejoin="round">
@@ -19112,6 +19120,9 @@
 						</svg>
 					</span>
 					<span class="module-label">优选订阅生成</span>
+					<svg class="collapse-icon" viewBox="0 0 24 24">
+						<path d="M7 10l5 5 5-5z" />
+					</svg>
 				</div>
 				<div class="module-content">
 
@@ -31790,11 +31801,6 @@
 			const module = titleEl.parentElement;
 			const content = module.querySelector('.module-content');
 
-			if (module.id === 'preferredSubscriptionModule') {
-				module.classList.remove('collapsed');
-				return;
-			}
-
 			// If there's no collapsible content, just toggle the class
 			if (!content) {
 				module.classList.toggle('collapsed');
@@ -31811,6 +31817,16 @@
 				}
 
 				module.classList.remove('collapsed');
+				// 展开动画量高前先重算一言文案高度：折叠隐藏时 scrollHeight 不准，首次展开会只显示一行
+				const grzyDesc = module.querySelector('#grzy_defaultDescription');
+				if (grzyDesc) {
+					content.style.display = 'block';
+					content.style.height = '0px';
+					content.style.overflow = 'hidden';
+					content.style.visibility = 'hidden';
+					autoResizeTextarea(grzyDesc);
+					content.style.visibility = '';
+				}
 				animateSectionHeight(content, true);
 				if (module.id === 'cfUsageModule') {
 					updateCountdown(true);
@@ -31853,6 +31869,7 @@
 					icon.style.transform = 'rotate(90deg)';
 				}
 			}
+			saveModuleStates();
 		}
 
 		// 规范化PATH字段
@@ -34908,47 +34925,57 @@
 			updateButtonStates();
 		}
 
-		// 保存模块展开/折叠状态到 localStorage
+		// 模块展开/折叠状态：首次打开全部收起，之后记住用户设置（v2 键，旧状态不沿用）
+		const ADMIN_MODULE_STATES_KEY = 'adminModuleStatesV2';
+
+		function getModuleStateKey(module, index) {
+			if (module.id) return module.id;
+			const label = module.querySelector('.module-label')?.textContent?.trim();
+			return label || ('module-' + index);
+		}
+
+		function isModuleExpanded(module) {
+			// 网络信息模块用 network-detail-collapsed 表示详情收起
+			if (module.querySelector('#network-module-content')) {
+				return !module.classList.contains('network-detail-collapsed');
+			}
+			return !module.classList.contains('collapsed');
+		}
+
 		function saveModuleStates() {
 			const states = {};
 			document.querySelectorAll('.module').forEach((module, index) => {
-				const title = module.querySelector('.module-label')?.textContent?.trim() || module.querySelector('.module-title')?.textContent?.trim() || ('module-' + index);
-				// 不保存"查看操作日志"和"当前网络信息"模块的状态
-				if (title !== '查看操作日志' && title !== '当前网络信息' && module.id !== 'preferredSubscriptionModule') {
-					states[title] = !module.classList.contains('collapsed');
-				}
+				states[getModuleStateKey(module, index)] = isModuleExpanded(module);
 			});
-			localStorage.setItem('adminModuleStates', JSON.stringify(states));
+			try { localStorage.setItem(ADMIN_MODULE_STATES_KEY, JSON.stringify(states)); } catch (e) { }
 		}
 
-		// 从 localStorage 加载模块展开/折叠状态
 		function loadModuleStates() {
-			const savedStates = localStorage.getItem('adminModuleStates');
-			const states = savedStates ? JSON.parse(savedStates) : {};
-
-			// 如果是第一次访问（localStorage中没有保存状态），所有模块默认折叠
+			let savedStates = null;
+			try { savedStates = localStorage.getItem(ADMIN_MODULE_STATES_KEY); } catch (e) { }
+			let states = {};
+			if (savedStates) {
+				try { states = JSON.parse(savedStates) || {}; } catch (e) { states = {}; }
+			}
+			// 第一次打开（无 v2 记录）：所有条目默认收起，并立即落盘，刷新后按用户设置恢复
 			const isFirstVisit = !savedStates;
 
 			document.querySelectorAll('.module').forEach((module, index) => {
-				const title = module.querySelector('.module-label')?.textContent?.trim() || module.querySelector('.module-title')?.textContent?.trim() || ('module-' + index);
-				let shouldBeExpanded;
-
-				// "查看操作日志"模块始终保持折叠状态，"当前网络信息"模块始终展开
-				if (title === '查看操作日志') {
-					shouldBeExpanded = false;
-				} else if (title === '当前网络信息') {
-					shouldBeExpanded = true;
-				} else if (module.id === 'preferredSubscriptionModule') {
-					shouldBeExpanded = true;
-				} else {
-					shouldBeExpanded = isFirstVisit ? false : (states[title] !== false); // 第一次默认折叠，之后按保存的状态
-				}
-
-				const isCurrentlyCollapsed = module.classList.contains('collapsed');
+				const key = getModuleStateKey(module, index);
+				const shouldBeExpanded = isFirstVisit ? false : states[key] === true;
 				const content = module.querySelector('.module-content');
 
-				if (shouldBeExpanded && isCurrentlyCollapsed) {
-					// 需要展开
+				if (module.querySelector('#network-module-content')) {
+					const detail = document.getElementById('network-module-content');
+					const icon = module.querySelector('.collapse-icon');
+					module.classList.toggle('network-detail-collapsed', !shouldBeExpanded);
+					if (detail) {
+						detail.style.display = shouldBeExpanded ? 'block' : 'none';
+						detail.style.height = shouldBeExpanded ? 'auto' : '0px';
+						detail.style.overflow = shouldBeExpanded ? 'visible' : 'hidden';
+					}
+					if (icon) icon.style.transform = shouldBeExpanded ? 'rotate(0deg)' : 'rotate(90deg)';
+				} else if (shouldBeExpanded) {
 					module.classList.remove('collapsed');
 					if (content) {
 						clearHeightTransition(content);
@@ -34956,8 +34983,7 @@
 						content.style.height = 'auto';
 						content.style.overflow = 'visible';
 					}
-				} else if (!shouldBeExpanded && !isCurrentlyCollapsed) {
-					// 需要折叠
+				} else {
 					module.classList.add('collapsed');
 					if (content) {
 						clearHeightTransition(content);
@@ -34967,12 +34993,13 @@
 					}
 				}
 
-				// 同步折叠按钮的 aria-expanded（只作用于显式声明了该属性的标题行）
 				const ariaTitle = module.querySelector('.module-title[aria-expanded]');
 				if (ariaTitle) {
-					ariaTitle.setAttribute('aria-expanded', module.classList.contains('collapsed') ? 'false' : 'true');
+					ariaTitle.setAttribute('aria-expanded', shouldBeExpanded ? 'true' : 'false');
 				}
 			});
+
+			if (isFirstVisit) saveModuleStates();
 		}
 
 		async function refreshConfig() {
@@ -40456,6 +40483,8 @@
 		// 初始化
 		initializeTheme();
 		window.addEventListener('DOMContentLoaded', () => {
+			// 先恢复条目展开/收起状态（首次全部收起），不等配置加载，避免先展开闪烁
+			loadModuleStates();
 			initializePerformanceMode().catch(err => console.warn('Performance mode initialization failed:', err));
 			loadConfig();
 			initUserMode();
@@ -45518,8 +45547,13 @@
 
 			function autoResizeTextarea(el) {
 				if (!el) return;
+				// 折叠隐藏时 scrollHeight 不准，等展开时 toggleModule 会再调用一次
+				if (!el.offsetParent && el.getClientRects().length === 0) return;
+				const maxHeight = 13 * 1.5 * 5 + 20; // 最多 5 行，超出框内滚动
 				el.style.height = 'auto';
-				el.style.height = el.scrollHeight + 'px';
+				const target = Math.min(el.scrollHeight, maxHeight);
+				el.style.height = target + 'px';
+				el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
 			}
 
 			async function saveGrzyConfig() {
