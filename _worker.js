@@ -5,7 +5,7 @@ const 正式Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top
 // 测试域名自动走 test 分支静态页（固定提交避免分支缓存）；正式域名走 GitHub Pages。
 // 同一份 _worker.js/worker.js 可直接部署测试与正式，合并 main 时无需改静态地址。
 // test 分支静态文件更新后，把下面固定提交号改成最新静态提交即可。
-const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/dd59538e33173d04bd5cb98efa9f419b5cfdaca3';
+const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/0a361c0c9847e994e59673f6babdab8814b94e25';
 const EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
 function 获取Pages静态页面(url, env) {
 	if (env && env.PAGES_STATIC_URL) return String(env.PAGES_STATIC_URL).replace(/\/$/, '');
@@ -255,6 +255,10 @@ export default {
 							检测代理响应 = { success: false, error: err.message, proxy: 代理协议 + "://" + 代理参数, responseTime: Date.now() - startTime };
 						}
 						return new Response(JSON.stringify(检测代理响应, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
+
+					if (访问路径 === 'admin/warp.json' || 访问路径.startsWith('admin/warp/')) {// Warp 配置（管理员已鉴权）
+						return await warp处理请求(request, env, 访问路径);
 					}
 
 					config_JSON = await 读取config_JSON(env, host, userID, UA);
@@ -7592,3 +7596,162 @@ if(!init&&aNonce&&android&&typeof android.postMessage==='function'){ const aPort
 	return handleRequest;
 })();
 
+// ==================== Warp 配置生成 ====================
+// 纯 JS X25519（RFC 7748 蒙哥马利阶梯，BigInt 实现），不依赖 WebCrypto 的 X25519 支持
+function warpX25519(scalarBytes, uBytes) {
+	const p = (1n << 255n) - 19n, a24 = 121665n;
+	const k = Uint8Array.from(scalarBytes);
+	k[0] &= 248; k[31] &= 127; k[31] |= 64;
+	const le = b => { let n = 0n; for (let i = 31; i >= 0; i--) n = (n << 8n) | BigInt(b[i]); return n; };
+	const scalar = le(k);
+	const x1 = le(uBytes) & ((1n << 255n) - 1n);
+	let x2 = 1n, z2 = 0n, x3 = x1, z3 = 1n, swap = 0n;
+	const mod = n => ((n % p) + p) % p;
+	for (let t = 254; t >= 0; t--) {
+		const kt = (scalar >> BigInt(t)) & 1n;
+		swap ^= kt;
+		if (swap) { [x2, x3] = [x3, x2]; [z2, z3] = [z3, z2]; }
+		swap = kt;
+		const A = mod(x2 + z2), AA = mod(A * A), B = mod(x2 - z2), BB = mod(B * B), E = mod(AA - BB);
+		const C = mod(x3 + z3), D = mod(x3 - z3), DA = mod(D * A), CB = mod(C * B);
+		x3 = mod((DA + CB) ** 2n);
+		z3 = mod(x1 * mod((DA - CB) ** 2n));
+		x2 = mod(AA * BB);
+		z2 = mod(E * mod(AA + a24 * E));
+	}
+	if (swap) { [x2, x3] = [x3, x2]; [z2, z3] = [z3, z2]; }
+	let inv = 1n, base = z2, exp = p - 2n;
+	while (exp > 0n) { if (exp & 1n) inv = mod(inv * base); base = mod(base * base); exp >>= 1n; }
+	let res = mod(x2 * inv);
+	const out = new Uint8Array(32);
+	for (let i = 0; i < 32; i++) { out[i] = Number(res & 255n); res >>= 8n; }
+	return out;
+}
+function warpBytesToBase64(bytes) {
+	let s = '';
+	for (const b of bytes) s += String.fromCharCode(b);
+	return btoa(s);
+}
+function warpBase64ToBytes(b64) {
+	const s = atob(b64);
+	const out = new Uint8Array(s.length);
+	for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+	return out;
+}
+function warp生成配置文本(item) {
+	const reservedText = Array.isArray(item.reserved) ? item.reserved.join(', ') : '';
+	return [
+		'# Warp 配置（生成于 ' + item.createdAt + '）',
+		'# reserved 三字节（v2rayNG/v2rayN 手动添加 WireGuard 时填入 reserved 字段）: [' + reservedText + ']',
+		'[Interface]',
+		'PrivateKey = ' + item.privateKey,
+		'Address = ' + item.addresses.v4 + '/32, ' + item.addresses.v6 + '/128',
+		'DNS = 1.1.1.1, 1.0.0.1',
+		'MTU = 1280',
+		'',
+		'[Peer]',
+		'PublicKey = ' + item.peerPublicKey,
+		'AllowedIPs = 0.0.0.0/0, ::/0',
+		'Endpoint = ' + (item.endpoint || 'engage.cloudflareclient.com:2408'),
+		'PersistentKeepalive = 25',
+		''
+	].join('\n');
+}
+async function warp读取列表(env) {
+	const raw = await env.KV.get('warp.json');
+	if (!raw) return [];
+	try { const arr = JSON.parse(raw); return Array.isArray(arr) ? arr : []; } catch (e) { return []; }
+}
+async function warp注册一条() {
+	const privateKeyBytes = crypto.getRandomValues(new Uint8Array(32));
+	const basePoint = new Uint8Array(32); basePoint[0] = 9;
+	const publicKeyBytes = warpX25519(privateKeyBytes, basePoint);
+	const resp = await fetch('https://api.cloudflareclient.com/v0a2158/reg', {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			'User-Agent': 'okhttp/3.12.1',
+			'CF-Client-Version': 'a-6.10-2158'
+		},
+		body: JSON.stringify({
+			key: warpBytesToBase64(publicKeyBytes),
+			install_id: '',
+			fcm_token: '',
+			tos: new Date().toISOString(),
+			model: 'PC',
+			serial_number: '',
+			locale: 'zh_CN'
+		})
+	});
+	if (!resp.ok) throw new Error('Warp 注册接口返回 ' + resp.status + '，可能接口变更或触发限流，请稍后再试');
+	const data = await resp.json();
+	const cfg = data && data.config;
+	if (!cfg || !cfg.client_id || !cfg.peers || !cfg.peers[0] || !cfg.peers[0].public_key || !cfg.interface || !cfg.interface.addresses) {
+		throw new Error('Warp 注册接口返回结构异常，可能接口已变更');
+	}
+	const clientIdBytes = warpBase64ToBytes(cfg.client_id);
+	return {
+		id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+		createdAt: new Date().toISOString(),
+		privateKey: warpBytesToBase64(privateKeyBytes),
+		publicKey: warpBytesToBase64(publicKeyBytes),
+		peerPublicKey: cfg.peers[0].public_key,
+		endpoint: (cfg.peers[0].endpoint && cfg.peers[0].endpoint.host) || 'engage.cloudflareclient.com:2408',
+		addresses: { v4: cfg.interface.addresses.v4, v6: cfg.interface.addresses.v6 },
+		reserved: [clientIdBytes[0] || 0, clientIdBytes[1] || 0, clientIdBytes[2] || 0],
+		clientId: cfg.client_id
+	};
+}
+function warpJSON响应(obj, status = 200) {
+	return new Response(JSON.stringify(obj, null, 2), { status, headers: { 'Content-Type': 'application/json;charset=utf-8', 'Cache-Control': 'no-store' } });
+}
+async function warp处理请求(request, env, 访问路径) {
+	if (!env.KV || typeof env.KV.get !== 'function') return warpJSON响应({ success: false, error: '未绑定 KV，无法保存 Warp 配置，请先绑定 KV 后再使用' }, 500);
+	try {
+		if (访问路径 === 'admin/warp.json' && request.method === 'GET') {
+			const list = await warp读取列表(env);
+			return warpJSON响应({ success: true, data: list.map(item => ({ ...item, conf: warp生成配置文本(item) })) });
+		}
+		if (访问路径 === 'admin/warp/generate' && request.method === 'POST') {
+			const body = await request.json().catch(() => ({}));
+			const count = parseInt(body.count, 10);
+			if (!Number.isInteger(count) || count < 1 || count > 10) return warpJSON响应({ success: false, error: '生成条数须为 1 到 10 的整数' }, 400);
+			const list = await warp读取列表(env);
+			const generated = [];
+			let failError = null;
+			for (let i = 0; i < count; i++) {
+				try {
+					const item = await warp注册一条();
+					list.push(item);
+					generated.push(item);
+				} catch (e) {
+					failError = e.message;
+					break;
+				}
+			}
+			if (generated.length > 0) await env.KV.put('warp.json', JSON.stringify(list, null, 2));
+			if (failError && generated.length === 0) return warpJSON响应({ success: false, error: '生成失败：' + failError }, 502);
+			return warpJSON响应({
+				success: true,
+				message: failError ? ('已生成 ' + generated.length + ' 条，其余失败：' + failError) : ('已生成 ' + generated.length + ' 条 Warp 配置'),
+				generated: generated.length,
+				data: list.map(item => ({ ...item, conf: warp生成配置文本(item) }))
+			});
+		}
+		if (访问路径 === 'admin/warp/delete' && request.method === 'POST') {
+			const body = await request.json().catch(() => ({}));
+			const list = await warp读取列表(env);
+			const next = list.filter(item => item.id !== body.id);
+			if (next.length === list.length) return warpJSON响应({ success: false, error: '未找到该条配置，可能已被删除' }, 404);
+			await env.KV.put('warp.json', JSON.stringify(next, null, 2));
+			return warpJSON响应({ success: true, message: '已删除本地记录（Warp 设备未注销，配置在客户端删除后即失效于本机）', data: next.map(item => ({ ...item, conf: warp生成配置文本(item) })) });
+		}
+		if (访问路径 === 'admin/warp/clear' && request.method === 'POST') {
+			await env.KV.put('warp.json', '[]');
+			return warpJSON响应({ success: true, message: '已清空全部本地记录（Warp 设备未注销）', data: [] });
+		}
+		return warpJSON响应({ success: false, error: '不支持的请求路径或方法' }, 404);
+	} catch (e) {
+		return warpJSON响应({ success: false, error: 'Warp 操作失败：' + e.message }, 500);
+	}
+}
