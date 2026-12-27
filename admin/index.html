@@ -18781,7 +18781,7 @@
 					</svg>
 				</div>
 				<div class="module-content">
-					<p style="margin:0 0 12px; line-height:1.7;">生成免费 Warp（WireGuard）配置作为备用线路：流量直连 Warp，<strong>不占 Worker 请求额度</strong>，节点全挂时兜底。开启下方开关后，Warp 节点会随订阅链接一起下发到客户端（支持通用订阅、Clash/Mihomo、Sing-box），不用逐条复制；也可以下载 .conf 手动导入。</p>
+					<p style="margin:0 0 12px; line-height:1.7;">生成免费 Warp（WireGuard）配置作为备用线路：流量直连 Warp，<strong>不占 Worker 请求额度</strong>，节点全挂时兜底。开启下方开关后，Warp 节点会随订阅链接一起下发到客户端（支持通用订阅、Clash/Mihomo、Sing-box），不用逐条复制；也可以逐条或一键复制节点链接，粘贴到 v2rayNG/v2rayN 从剪贴板导入；复制配置/下载 .conf 用于 WireGuard 官方客户端或手动新建。</p>
 					<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
 						<label style="display:flex; gap:8px; align-items:center; cursor:pointer;">
 							<input type="checkbox" id="warpIncludeInSub" checked onchange="toggleWarpIncludeInSub(this)">
@@ -18796,6 +18796,10 @@
 						<button type="button" class="btn btn-danger" id="warpClearBtn" onclick="clearWarp()">清空全部</button>
 					</div>
 					<div id="warpStatus" style="margin-bottom:12px;"></div>
+					<div id="warpCopyAll" style="display:none; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+						<button type="button" class="btn btn-primary" onclick="copyAllWarpLinks()">一键复制全部节点链接</button>
+						<button type="button" class="btn" onclick="copyAllWarpConfs()">一键复制全部配置</button>
+					</div>
 					<div id="warpList"></div>
 					<p style="margin:12px 0 0; line-height:1.7; opacity:.85;">说明：删除/清空只删本地记录，不注销 Warp 设备；私钥仅保存在 KV 与本后台，请勿外传配置。生成接口为非官方注册接口，若失败请稍后再试。</p>
 				</div>
@@ -35051,6 +35055,8 @@
 		function renderWarpList() {
 			const box = document.getElementById('warpList');
 			if (!box) return;
+			const copyAll = document.getElementById('warpCopyAll');
+			if (copyAll) copyAll.style.display = warpItems.length ? 'flex' : 'none';
 			if (!warpItems.length) { box.innerHTML = '<p style="opacity:.85;">暂无 Warp 配置，设置条数后点「生成 Warp 配置」。</p>'; return; }
 			box.innerHTML = warpItems.map(function (item, idx) {
 				const reserved = Array.isArray(item.reserved) ? item.reserved.join(', ') : '';
@@ -35060,7 +35066,8 @@
 					+ '<strong>第 ' + (idx + 1) + ' 条</strong><span>' + warpEscapeHtml(time) + '</span>'
 					+ '<span>reserved: [' + warpEscapeHtml(reserved) + ']</span>'
 					+ '<span style="display:flex; gap:8px; flex-wrap:wrap;">'
-					+ '<button type="button" class="btn btn-primary" onclick="copyWarpConf(\'' + warpEscapeHtml(item.id) + '\')">复制配置</button>'
+					+ '<button type="button" class="btn btn-primary" onclick="copyWarpLink(\'' + warpEscapeHtml(item.id) + '\')">复制节点链接</button>'
+					+ '<button type="button" class="btn" onclick="copyWarpConf(\'' + warpEscapeHtml(item.id) + '\')">复制配置</button>'
 					+ '<button type="button" class="btn" onclick="downloadWarpConf(\'' + warpEscapeHtml(item.id) + '\')">下载 .conf</button>'
 					+ '<button type="button" class="btn btn-danger" onclick="deleteWarp(\'' + warpEscapeHtml(item.id) + '\')">删除</button>'
 					+ '</span></div></div>';
@@ -35109,11 +35116,40 @@
 			}
 		}
 		function findWarp(id) { return warpItems.find(function (i) { return i.id === id; }); }
-		async function copyWarpConf(id) {
+		async function warpCopyText(text, okMsg, failMsg) {
+			try {
+				if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); }
+				else {
+					const ta = document.createElement('textarea');
+					ta.value = text; ta.setAttribute('readonly', 'readonly');
+					ta.style.position = 'fixed'; ta.style.left = '-9999px';
+					document.body.appendChild(ta); ta.select();
+					const ok = document.execCommand('copy'); ta.remove();
+					if (!ok) throw new Error('copy failed');
+				}
+				showToast(okMsg, 'success');
+			} catch (e) { showToast(failMsg, 'error'); }
+		}
+		function copyWarpLink(id) {
+			const item = findWarp(id);
+			if (!item || !item.link) { showToast('暂无节点链接，请刷新后重试', 'warning'); return; }
+			warpCopyText(item.link, '已复制节点链接，粘贴到 v2rayNG/v2rayN 从剪贴板导入', '复制失败，请重试或下载 .conf');
+		}
+		function copyWarpConf(id) {
 			const item = findWarp(id);
 			if (!item) return;
-			try { await navigator.clipboard.writeText(item.conf); showToast('已复制 Warp 配置', 'success'); }
-			catch (e) { showToast('复制失败，请下载 .conf', 'error'); }
+			warpCopyText(item.conf, '已复制 Warp 配置', '复制失败，请下载 .conf');
+		}
+		function copyAllWarpLinks() {
+			if (!warpItems.length) { showToast('暂无可复制的节点链接', 'warning'); return; }
+			const text = warpItems.map(function (i) { return i.link || ''; }).filter(Boolean).join('\n');
+			if (!text) { showToast('暂无节点链接，请刷新后重试', 'warning'); return; }
+			warpCopyText(text, '已复制全部 ' + warpItems.length + ' 条节点链接，粘贴到 v2rayNG/v2rayN 从剪贴板批量导入', '复制失败，请逐条复制');
+		}
+		function copyAllWarpConfs() {
+			if (!warpItems.length) { showToast('暂无可复制的配置', 'warning'); return; }
+			const text = warpItems.map(function (item, idx) { return '# ===== Warp备用' + (idx + 1) + ' =====\n' + item.conf; }).join('\n\n');
+			warpCopyText(text, '已复制全部 ' + warpItems.length + ' 条配置', '复制失败，请逐条复制或下载 .conf');
 		}
 		function downloadWarpConf(id) {
 			const item = findWarp(id);
