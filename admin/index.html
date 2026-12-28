@@ -19163,20 +19163,20 @@
 					</svg>
 				</div>
 				<div class="module-content">
-					<p style="margin:0 0 12px; line-height:1.7;">生成免费 Warp（WireGuard）配置作为备用线路：流量直连 Warp，<strong>不占 Worker 请求额度</strong>，节点全挂时兜底。开启下方开关后，Warp 节点会随订阅链接一起下发到客户端（支持通用订阅、Clash/Mihomo、Sing-box），不用逐条复制；也可以逐条或一键复制节点链接，粘贴到 v2rayNG/v2rayN 从剪贴板导入；复制配置/下载 .conf 用于 WireGuard 官方客户端或手动新建。</p>
+					<p style="margin:0 0 12px; line-height:1.7;">免费 Warp 备用线路，<strong>不占 Worker 额度</strong>。生成后随订阅下发，也可复制链接导入 v2rayNG/v2rayN。</p>
 					<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
 						<label style="display:flex; gap:8px; align-items:center; cursor:pointer;">
 							<input type="checkbox" id="warpIncludeInSub" checked onchange="toggleWarpIncludeInSub(this)">
 							<span>订阅包含 Warp 节点</span>
 						</label>
-						<span style="opacity:.85;">开启后订阅链接持有者即可拿到 Warp 配置（含私钥），请勿外传订阅链接。</span>
+						<span style="opacity:.85;">含私钥，请勿外传订阅链接。</span>
 					</div>
 					<div class="warp-toolbar">
 						<span class="warp-count"><label for="warpCount">生成条数</label>
-						<input type="number" id="warpCount" min="1" max="10" step="1" value="1"></span>
+						<input type="number" id="warpCount" min="1" max="10" step="1" value="1" style="border:2px solid #fdba74;background:#fff7ed;border-radius:12px;padding:10px 12px;font-size:15px;font-weight:600;text-align:center;min-height:44px;box-sizing:border-box;width:90px"></span>
 						<button type="button" class="btn btn-primary" id="warpGenerateBtn" onclick="generateWarp()">生成 Warp 配置</button>
-						<button type="button" class="btn btn-secondary" id="warpRefreshBtn" onclick="refreshWarpList()">刷新列表</button>
-						<button type="button" class="btn btn-danger" id="warpClearBtn" onclick="clearWarp()">清空全部</button>
+						<button type="button" class="btn btn-secondary" id="warpRefreshBtn" style="background:linear-gradient(135deg,#9ca3af,#6b7280);color:#fff;border-radius:12px" onclick="refreshWarpList()">刷新列表</button>
+						<button type="button" class="btn btn-danger" id="warpClearBtn" style="background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;border-radius:12px" onclick="clearWarp()">清空全部</button>
 					</div>
 					<div id="warpStatus" style="margin-bottom:12px;"></div>
 					<div id="warpCopyAll" class="warp-copy-all" style="display:none;">
@@ -19184,7 +19184,7 @@
 						<button type="button" class="btn" onclick="copyAllWarpConfs()">一键复制全部配置</button>
 					</div>
 					<div id="warpList"></div>
-					<p style="margin:12px 0 0; line-height:1.7; opacity:.85;">说明：删除/清空只删本地记录，不注销 Warp 设备；私钥仅保存在 KV 与本后台，请勿外传配置。生成接口为非官方注册接口，连发易触发限流：批量生成会每条间隔约 2 秒注册、遇限流自动等待重试，生成 10 条可能需数十秒，请勿刷新页面；若仍限流，已生成的会保留，稍后再补生成剩余条数即可。</p>
+					<p style="margin:12px 0 0; line-height:1.7; opacity:.85;">删除/清空会同步注销 Warp 设备。批量生成每条间隔约 2 秒，10 条需数十秒，请勿刷新；限流时已生成的保留，稍后补生成即可。</p>
 				</div>
 			</div>
 
@@ -35287,7 +35287,7 @@ html.dark-mode #warpCount{background:#2a2118;color:#fed7aa}
 		}
 		async function clearWarp() {
 			if (!warpItems.length) { showToast('暂无可清空的配置', 'warning'); return; }
-			if (!confirm('确定清空全部 Warp 配置？只删本地记录，不注销 Warp 设备。')) return;
+			if (!confirm('确定清空全部 Warp 配置？将同步注销对应 Warp 设备。')) return;
 			try {
 				const { res, data } = await fetchAdminJson('/admin/warp/clear', { method: 'POST' });
 				if (!res.ok || !data.success) throw new Error(data.error || '清空失败');
