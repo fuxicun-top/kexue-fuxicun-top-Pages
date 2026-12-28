@@ -35065,12 +35065,19 @@
 			const doGenerate = () => fetchAdminJson('/admin/warp/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: count, requestId: requestId }) });
 			try {
 				let result;
-				try { result = await doGenerate(); }
-				catch (firstError) {
-					// 非 JSON/网络错误多为访问路径偶发，自动重试一次（同一 requestId 防重复）
-					btn.textContent = '生成中…（重试）';
-					await new Promise(r => setTimeout(r, 1000));
-					result = await doGenerate();
+				// 非 JSON/网络错误/5xx 多为边缘偶发，自动重试 2 次（同一 requestId 防重复生成）
+				for (let attempt = 0; attempt <= 2; attempt++) {
+					if (attempt > 0) {
+						btn.textContent = '生成中…（第 ' + attempt + ' 次重试）';
+						await new Promise(r => setTimeout(r, 1500));
+					}
+					try {
+						result = await doGenerate();
+						if (result.res.status >= 500 && attempt < 2) continue;
+						break;
+					} catch (e) {
+						if (attempt >= 2) throw e;
+					}
 				}
 				const { res, data } = result;
 				if (!res.ok || !data.success) throw new Error(data.error || '生成失败');
