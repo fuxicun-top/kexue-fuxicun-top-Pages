@@ -18780,7 +18780,7 @@
 				</div>
 			</div>
 
-			<div id="schemaStatus" style="margin:0 0 12px; font-size:13px; opacity:.85; line-height:1.7;"></div>
+			<div id="schemaStatus" style="display:none; margin:0 0 12px; padding:10px 14px; border-radius:10px; background:rgba(245,158,11,.12); border:1px solid rgba(245,158,11,.45); font-size:13px; line-height:1.7;"></div>
 
 			<!-- Cloudflare Workers/Pages 使用统计模块 -->
 			<div class="module cf-usage-module collapsed" id="cfUsageModule" data-state="ok">
@@ -19070,9 +19070,16 @@
 			<style>
 				.warp-item{border:1px solid var(--border-color,#ddd);border-radius:10px;padding:12px;margin-bottom:10px;}
 				.warp-item-info{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;}
+				.warp-toolbar{display:grid;grid-template-columns:170px repeat(3,1fr);gap:10px;align-items:stretch;margin-bottom:12px;}
+				.warp-count{display:flex;gap:8px;align-items:center;justify-content:center;min-height:44px;}
+				.warp-count label{white-space:nowrap;}
+				.warp-count input{width:64px;height:44px;box-sizing:border-box;text-align:center;}
+				.warp-copy-all{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:12px;}
+				.warp-toolbar .btn,.warp-copy-all .btn{width:100%;height:100%;min-height:44px;padding:10px 8px;white-space:nowrap;text-align:center;}
 				.warp-item-actions{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px;}
-				.warp-item-actions .btn{width:100%;height:100%;white-space:nowrap;text-align:center;}
-				@media (max-width:640px){.warp-item-actions{grid-template-columns:repeat(2,1fr);}}
+				.warp-item-actions .btn{width:100%;height:100%;min-height:44px;padding:10px 6px;white-space:nowrap;text-align:center;}
+				@media (max-width:900px){.warp-toolbar{grid-template-columns:repeat(2,1fr);}}
+				@media (max-width:640px){.warp-item-actions{grid-template-columns:repeat(2,1fr);}.warp-toolbar .btn,.warp-copy-all .btn,.warp-item-actions .btn{font-size:14px;padding:9px 4px;}}
 			</style>
 			<!-- Warp 配置模块 -->
 			<div class="module collapsed" id="warpModule">
@@ -19091,15 +19098,15 @@
 						</label>
 						<span style="opacity:.85;">开启后订阅链接持有者即可拿到 Warp 配置（含私钥），请勿外传订阅链接。</span>
 					</div>
-					<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
-						<label for="warpCount">生成条数</label>
-						<input type="number" id="warpCount" min="1" max="10" step="1" value="1" style="width:80px;">
+					<div class="warp-toolbar">
+						<span class="warp-count"><label for="warpCount">生成条数</label>
+						<input type="number" id="warpCount" min="1" max="10" step="1" value="1"></span>
 						<button type="button" class="btn btn-primary" id="warpGenerateBtn" onclick="generateWarp()">生成 Warp 配置</button>
 						<button type="button" class="btn" id="warpRefreshBtn" onclick="refreshWarpList()">刷新列表</button>
 						<button type="button" class="btn btn-danger" id="warpClearBtn" onclick="clearWarp()">清空全部</button>
 					</div>
 					<div id="warpStatus" style="margin-bottom:12px;"></div>
-					<div id="warpCopyAll" style="display:none; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+					<div id="warpCopyAll" class="warp-copy-all" style="display:none;">
 						<button type="button" class="btn btn-primary" onclick="copyAllWarpLinks()">一键复制全部节点链接</button>
 						<button type="button" class="btn" onclick="copyAllWarpConfs()">一键复制全部配置</button>
 					</div>
@@ -34964,10 +34971,14 @@
 			if (!box) return;
 			try {
 				const { data } = await fetchAdminJson('/admin/schema.json');
-				let text = '数据版本：v' + (data.数据版本 ?? '未知') + '（' + (data.已迁移 ? '已完成升级兼容迁移' : '待迁移') + (data.迁移来源 ? '，来源：' + data.迁移来源 : '') + '）；旧配置备份：' + (data.旧配置备份 || '无') + '。升级不会删除或覆盖已有数据，新功能数据首次使用时才创建。';
-				if (data.损坏数据 && data.损坏数据.length) text += ' ⚠️ ' + data.损坏数据.join('；');
+				const 损坏 = (data.损坏数据 && data.损坏数据.length) ? data.损坏数据 : [];
+				const 待升级 = !data.已迁移 || (data.当前版本 != null && data.数据版本 != null && data.数据版本 < data.当前版本);
+				if (!待升级 && !损坏.length) { box.style.display = 'none'; box.textContent = ''; return; }
+				let text = 待升级 ? '⚠️ 数据版本 v' + (data.数据版本 ?? '未知') + ' 待升级兼容迁移，刷新后台将自动重试；升级不会删除或覆盖已有数据。' : '';
+				if (损坏.length) text += (text ? ' ' : '') + '⚠️ ' + 损坏.join('；');
 				box.textContent = text;
-			} catch (e) { box.textContent = '数据版本状态读取失败，不影响使用。'; }
+				box.style.display = '';
+			} catch (e) { box.textContent = '⚠️ 数据版本状态读取失败，不影响使用。'; box.style.display = ''; }
 		}
 		document.addEventListener('DOMContentLoaded', loadSchemaStatus);
 
@@ -34995,7 +35006,7 @@
 			const box = document.getElementById('warpList');
 			if (!box) return;
 			const copyAll = document.getElementById('warpCopyAll');
-			if (copyAll) copyAll.style.display = warpItems.length ? 'flex' : 'none';
+			if (copyAll) copyAll.style.display = warpItems.length ? 'grid' : 'none';
 			if (!warpItems.length) { box.innerHTML = '<p style="opacity:.85;">暂无 Warp 配置，设置条数后点「生成 Warp 配置」。</p>'; return; }
 			box.innerHTML = warpItems.map(function (item, idx) {
 				const reserved = Array.isArray(item.reserved) ? item.reserved.join(', ') : '';
@@ -35059,7 +35070,7 @@
 			if (!Number.isInteger(count) || count < 1 || count > 10) { showToast('生成条数须为 1 到 10 的整数', 'warning'); return; }
 			btn.disabled = true;
 			const oldText = btn.textContent;
-			btn.textContent = count > 1 ? '生成中…（批量生成需等待，请勿刷新）' : '生成中…';
+			btn.textContent = count > 1 ? '生成中…请勿刷新' : '生成中…';
 			if (status) status.textContent = '正在生成 ' + count + ' 条' + (count > 1 ? '，批量生成会间隔注册防限流，可能需要数十秒，请勿刷新页面…' : '…');
 			// 幂等标识：自动重试复用同一 requestId，服务端据此防重复生成
 			const requestId = 'warp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
@@ -35069,7 +35080,7 @@
 				// 非 JSON/网络错误/5xx 多为边缘偶发，自动重试 2 次（同一 requestId 防重复生成）
 				for (let attempt = 0; attempt <= 2; attempt++) {
 					if (attempt > 0) {
-						btn.textContent = '生成中…（第 ' + attempt + ' 次重试）';
+						btn.textContent = '生成中…重试 ' + attempt;
 						await new Promise(r => setTimeout(r, 1500));
 					}
 					try {
