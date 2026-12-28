@@ -5,7 +5,7 @@ const 正式Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top
 // 测试域名自动走 test 分支静态页（固定提交避免分支缓存）；正式域名走 GitHub Pages。
 // 同一份 _worker.js/worker.js 可直接部署测试与正式，合并 main 时无需改静态地址。
 // test 分支静态文件更新后，把下面固定提交号改成最新静态提交即可。
-const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/5107b354eed0f017f568783edd3f7994e01f29c4';
+const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/50ceb231cedb206fb202d40bc6786c38b109e05b';
 const EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
 function 获取Pages静态页面(url, env) {
 	if (env && env.PAGES_STATIC_URL) return String(env.PAGES_STATIC_URL).replace(/\/$/, '');
@@ -121,6 +121,24 @@ export default {
 				// 公开接口：获取首页配置（grzy.json）
 				if (访问路径 === 'admin/grzy.json' && request.method === 'GET') {
 					let grzyJSON = await env.KV.get('grzy.json');
+					const grzy解析 = 安全解析JSON(grzyJSON);
+					if (grzyJSON && (!grzy解析.ok || !是普通对象(grzy解析.值))) {
+						记录损坏键('grzy.json');
+						console.error('grzy.json 内容损坏，已保留原文并以默认首页配置运行');
+						grzyJSON = null; // 走下方默认加载，但不写回覆盖损坏原文
+						try {
+							if (!默认grzy缓存) { const resp = await fetch(Pages静态页面 + '/admin/grzy.json'); if (resp.ok) 默认grzy缓存 = await resp.text(); }
+						} catch (e) { }
+						return new Response(默认grzy缓存 || '{}', { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
+					if (grzyJSON && grzy解析.ok) {
+						try {
+							if (!默认grzy缓存) { const resp = await fetch(Pages静态页面 + '/admin/grzy.json'); if (resp.ok) 默认grzy缓存 = await resp.text(); }
+							const 默认grzy解析 = 安全解析JSON(默认grzy缓存);
+							if (默认grzy解析.ok) grzyJSON = JSON.stringify(深合并默认(默认grzy解析.值, grzy解析.值));
+						} catch (e) { }
+						return new Response(grzyJSON, { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
 					if (!grzyJSON) {
 						try {
 							const resp = await fetch(Pages静态页面 + '/admin/grzy.json');
@@ -257,6 +275,10 @@ export default {
 						return new Response(JSON.stringify(检测代理响应, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
 					}
 
+					if (访问路径 === 'admin/schema.json') {// 数据版本与迁移状态（管理员已鉴权）
+						return new Response(JSON.stringify(await 数据版本报告(env), null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
+
 					if (访问路径 === 'admin/warp.json' || 访问路径.startsWith('admin/warp/')) {// Warp 配置（管理员已鉴权）
 						return await warp处理请求(request, env, 访问路径);
 					}
@@ -280,8 +302,12 @@ export default {
 								// 验证配置完整性
 								if (!newConfig.UUID || !newConfig.HOST) return new Response(JSON.stringify({ error: '配置不完整' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
 
-								// 保存到 KV
-								await env.KV.put('config.json', JSON.stringify(newConfig, null, 2));
+								// 保存到 KV：与当前完整配置深合并，旧字段/未知字段不丢；原文损坏先备份
+								const 旧config原文 = await env.KV.get('config.json');
+								if (旧config原文 && !安全解析JSON(旧config原文).ok) await 备份损坏原文(env, 'config.json', 旧config原文);
+								const { LINK, 完整节点路径, 加载时间, CF: _运行时CF, TG: _运行时TG, ...可保存旧配置 } = config_JSON;
+								const 待保存配置 = 深合并默认(可保存旧配置, newConfig);
+								await env.KV.put('config.json', JSON.stringify(待保存配置, null, 2));
 								ctx.waitUntil(请求日志记录(env, request, 访问IP, 'Save_Config', config_JSON));
 								return new Response(JSON.stringify({ success: true, message: '配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
 							} catch (error) {
@@ -307,6 +333,8 @@ export default {
 								}
 
 								// 保存到 KV
+								const 旧cf原文 = await env.KV.get('cf.json');
+								if (旧cf原文 && !安全解析JSON(旧cf原文).ok) await 备份损坏原文(env, 'cf.json', 旧cf原文);
 								await env.KV.put('cf.json', JSON.stringify(CF_JSON, null, 2));
 								ctx.waitUntil(请求日志记录(env, request, 访问IP, 'Save_Config', config_JSON));
 								return new Response(JSON.stringify({ success: true, message: '配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
@@ -319,7 +347,9 @@ export default {
 								const newConfig = await request.json();
 								if (newConfig.init && newConfig.init === true) {
 									const TG_JSON = { BotToken: null, ChatID: null };
-									await env.KV.put('tg.json', JSON.stringify(TG_JSON, null, 2));
+									const 旧tg原文 = await env.KV.get('tg.json');
+								if (旧tg原文 && !安全解析JSON(旧tg原文).ok) await 备份损坏原文(env, 'tg.json', 旧tg原文);
+								await env.KV.put('tg.json', JSON.stringify(TG_JSON, null, 2));
 								} else {
 									if (!newConfig.BotToken || !newConfig.ChatID) return new Response(JSON.stringify({ error: '配置不完整' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
 									await env.KV.put('tg.json', JSON.stringify(newConfig, null, 2));
@@ -343,7 +373,11 @@ export default {
 						} else if (访问路径 === 'admin/grzy.json') { // 保存首页配置
 				try {
 					const newGrzy = await request.json();
-					await env.KV.put('grzy.json', JSON.stringify(newGrzy, null, 2));
+					const 旧grzy原文 = await env.KV.get('grzy.json');
+					const 旧grzy解析 = 安全解析JSON(旧grzy原文);
+					if (旧grzy原文 && !旧grzy解析.ok) await 备份损坏原文(env, 'grzy.json', 旧grzy原文);
+					const 待保存grzy = 旧grzy解析.ok && 是普通对象(旧grzy解析.值) ? 深合并默认(旧grzy解析.值, newGrzy) : newGrzy;
+					await env.KV.put('grzy.json', JSON.stringify(待保存grzy, null, 2));
 					ctx.waitUntil(请求日志记录(env, request, 访问IP, 'Save_Grzy', config_JSON));
 					return new Response(JSON.stringify({ success: true, message: '首页配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
 				} catch (error) {
@@ -5448,7 +5482,7 @@ async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SU
 						}
 					});
 				}
-			} catch (error) { console.error(`读取tg.json出错: ${error.message}`) }
+			} catch (error) { 记录损坏键('tg.json'); console.error(`读取tg.json出错: ${error.message}`) }
 		}
 		是否写入KV日志 = ['1', 'true'].includes(env.OFF_LOG) ? false : 是否写入KV日志;
 		if (!是否写入KV日志) return;
@@ -5457,7 +5491,7 @@ async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SU
 		if (现有日志) {
 			try {
 				日志数组 = JSON.parse(现有日志);
-				if (!Array.isArray(日志数组)) { 日志数组 = [日志内容] }
+				if (!Array.isArray(日志数组)) { 记录损坏键('log.json'); await 备份损坏原文(env, 'log.json', 现有日志); 日志数组 = [日志内容] }
 				else if (请求类型 !== "Get_SUB") {
 					const 三十分钟前时间戳 = 当前时间.getTime() - 30 * 60 * 1000;
 					if (日志数组.some(log => log.TYPE !== "Get_SUB" && log.IP === 访问IP && log.URL === request.url && log.UA === (request.headers.get('User-Agent') || 'Unknown') && log.TIME >= 三十分钟前时间戳)) return;
@@ -5467,7 +5501,7 @@ async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SU
 					日志数组.push(日志内容);
 					while (JSON.stringify(日志数组, null, 2).length > KV容量限制 * 1024 * 1024 && 日志数组.length > 0) 日志数组.shift();
 				}
-			} catch (e) { 日志数组 = [日志内容] }
+			} catch (e) { 记录损坏键('log.json'); await 备份损坏原文(env, 'log.json', 现有日志); 日志数组 = [日志内容] }
 		} else { 日志数组 = [日志内容] }
 		await env.KV.put('log.json', JSON.stringify(日志数组, null, 2));
 	} catch (error) { console.error(`日志记录失败: ${error.message}`) }
@@ -5679,7 +5713,83 @@ async function DoH查询(域名, 记录类型, DoH解析服务 = "https://cloudf
 	}
 }
 
+
+// ===== KV 数据版本升级兼容层 =====
+// 原则：升级永不删除/覆盖用户已有数据；新键缺失用默认值、首次使用才写入；
+// 旧配置缺新字段运行时深合并补默认（保留用户值与未知字段）；
+// JSON 损坏不覆盖原数据，回退默认运行并保留损坏原文待人工处理。
+const 数据当前版本 = 1;
+let 数据版本状态 = { 已检查: false, 版本: null, 已迁移: false, 备份存在: false, 损坏键: [], 迁移来源: null, 更新时间: null };
+let 默认grzy缓存 = null;
+function 是普通对象(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+function 深合并默认(默认值, 用户值) {
+	if (用户值 === undefined) return 默认值 === undefined ? undefined : JSON.parse(JSON.stringify(默认值));
+	if (是普通对象(默认值) && 是普通对象(用户值)) {
+		const 结果 = {};
+		for (const k of Object.keys(默认值)) 结果[k] = 深合并默认(默认值[k], 用户值[k]);
+		for (const k of Object.keys(用户值)) if (!(k in 结果)) 结果[k] = 用户值[k]; // 未知字段保留不丢
+		return 结果;
+	}
+	if (是普通对象(默认值) && !是普通对象(用户值)) return JSON.parse(JSON.stringify(默认值)); // 嵌套对象被写坏类型时回默认防崩溃
+	return 用户值; // 数组/标量/null 以用户为准
+}
+function 安全解析JSON(原文) {
+	if (!原文) return { ok: false, 空: true, 值: null };
+	try { return { ok: true, 空: false, 值: JSON.parse(原文) }; } catch (e) { return { ok: false, 空: false, 值: null }; }
+}
+function 记录损坏键(键) { if (!数据版本状态.损坏键.includes(键)) 数据版本状态.损坏键.push(键); }
+async function 备份损坏原文(env, 键, 原文) {
+	// 覆盖损坏数据前先备份原文（仅首次、已有备份不覆盖），失败不阻断主流程
+	try {
+		const 备份键 = 键.replace(/\.json$/, '') + '.corrupt-backup.json';
+		if (!(await env.KV.get(备份键))) await env.KV.put(备份键, 原文);
+	} catch (e) { console.error(`备份损坏数据 ${键} 失败: ${e.message}`); }
+}
+async function 确保数据版本(env) {
+	if (!env.KV || typeof env.KV.get !== 'function' || 数据版本状态.已检查) return 数据版本状态;
+	try {
+		const 标记原文 = await env.KV.get('schema.json');
+		const 标记 = 安全解析JSON(标记原文);
+		if (标记.ok && Number(标记.值?.version) >= 数据当前版本) {
+			数据版本状态 = { ...数据版本状态, 已检查: true, 版本: Number(标记.值.version), 已迁移: true, 迁移来源: 标记.值.migratedFrom || null, 更新时间: 标记.值.updatedAt || null, 备份存在: !!(await env.KV.get('config.backup.json')) };
+			return 数据版本状态;
+		}
+		// 无标记 = 旧版数据（或全新部署）：无损迁移，只写标记与首次备份，各功能键仍懒创建不预写空键
+		const 旧config原文 = await env.KV.get('config.json');
+		let 备份存在 = !!(await env.KV.get('config.backup.json'));
+		if (旧config原文 && !备份存在) { await env.KV.put('config.backup.json', 旧config原文); 备份存在 = true; }
+		const 新标记 = { version: 数据当前版本, updatedAt: new Date().toISOString(), migratedFrom: 旧config原文 ? '旧版数据' : '全新部署' };
+		await env.KV.put('schema.json', JSON.stringify(新标记, null, 2));
+		数据版本状态 = { ...数据版本状态, 已检查: true, 版本: 数据当前版本, 已迁移: true, 备份存在, 迁移来源: 新标记.migratedFrom, 更新时间: 新标记.updatedAt };
+	} catch (e) {
+		console.error(`数据版本迁移失败（不影响运行，下次重试）: ${e.message}`);
+	}
+	return 数据版本状态;
+}
+async function 数据版本报告(env) {
+	await 确保数据版本(env);
+	const 损坏键 = [...数据版本状态.损坏键];
+	for (const 键 of ['config.json', 'grzy.json', 'cf.json', 'tg.json', 'warp.json', 'log.json']) {
+		try {
+			const 原文 = await env.KV.get(键);
+			if (原文 && !安全解析JSON(原文).ok && !损坏键.includes(键)) 损坏键.push(键);
+		} catch (e) { }
+	}
+	return {
+		success: true,
+		数据版本: 数据版本状态.版本,
+		当前版本: 数据当前版本,
+		已迁移: 数据版本状态.已迁移,
+		迁移来源: 数据版本状态.迁移来源,
+		迁移时间: 数据版本状态.更新时间,
+		旧配置备份: 数据版本状态.备份存在 ? 'config.backup.json 已保存' : '无（全新部署或无旧配置）',
+		损坏数据: 损坏键.length ? 损坏键.map(k => k + ' 内容损坏，已保留原文并以默认配置运行，请人工检查') : [],
+		说明: '升级不会删除或覆盖已有数据；新功能数据首次使用时才创建；旧配置缺失的新字段自动补默认值。'
+	};
+}
+
 async function 读取config_JSON(env, hostname, userID, UA = "Mozilla/5.0", 重置配置 = false) {
+	await 确保数据版本(env);
 	const _p = 特征码字典[0];
 	const xmux默认值 = {
 		maxConnections: 4,
@@ -5798,10 +5908,18 @@ async function 读取config_JSON(env, hostname, userID, UA = "Mozilla/5.0", 重�
 	try {
 		let configJSON = await env.KV.get('config.json');
 		if (!configJSON || 重置配置 == true) {
+			if (重置配置 == true && configJSON) await 备份损坏原文(env, 'config.reset-backup.json', configJSON).catch(() => {});
 			await env.KV.put('config.json', JSON.stringify(默认配置JSON, null, 2));
 			config_JSON = 默认配置JSON;
 		} else {
-			config_JSON = JSON.parse(configJSON);
+			const 解析 = 安全解析JSON(configJSON);
+			if (解析.ok && 是普通对象(解析.值)) {
+				config_JSON = 深合并默认(默认配置JSON, 解析.值); // 旧配置补新字段、保留用户值与未知字段，不写回 KV
+			} else {
+				记录损坏键('config.json');
+				console.error('config.json 内容损坏，已保留原文并以默认配置运行');
+				config_JSON = 默认配置JSON;
+			}
 		}
 	} catch (error) {
 		console.error(`读取config_JSON出错: ${error.message}`);
@@ -5898,9 +6016,12 @@ async function 读取config_JSON(env, hostname, userID, UA = "Mozilla/5.0", 重�
 	try {
 		const TG_TXT = await env.KV.get('tg.json');
 		if (!TG_TXT) {
-			await env.KV.put('tg.json', JSON.stringify(初始化TG_JSON, null, 2));
+			// 缺失按默认运行，首次保存时才写入（懒创建，不占写入额度）
+		} else if (!安全解析JSON(TG_TXT).ok) {
+			记录损坏键('tg.json');
+			console.error('tg.json 内容损坏，已保留原文并以默认配置运行');
 		} else {
-			const TG_JSON = JSON.parse(TG_TXT);
+			const TG_JSON = 深合并默认(初始化TG_JSON, 安全解析JSON(TG_TXT).值);
 			config_JSON.TG.ChatID = TG_JSON.ChatID ? TG_JSON.ChatID : null;
 			config_JSON.TG.BotToken = TG_JSON.BotToken ? 掩码敏感信息(TG_JSON.BotToken) : null;
 		}
@@ -5913,9 +6034,12 @@ async function 读取config_JSON(env, hostname, userID, UA = "Mozilla/5.0", 重�
 	try {
 		const CF_TXT = await env.KV.get('cf.json');
 		if (!CF_TXT) {
-			await env.KV.put('cf.json', JSON.stringify(初始化CF_JSON, null, 2));
+			// 缺失按默认运行，首次保存时才写入（懒创建）
+		} else if (!安全解析JSON(CF_TXT).ok) {
+			记录损坏键('cf.json');
+			console.error('cf.json 内容损坏，已保留原文并以默认配置运行');
 		} else {
-			const CF_JSON = JSON.parse(CF_TXT);
+			const CF_JSON = 深合并默认(初始化CF_JSON, 安全解析JSON(CF_TXT).值);
 			if (CF_JSON.UsageAPI) {
 				try {
 					const response = await fetch(CF_JSON.UsageAPI);
@@ -7680,9 +7804,13 @@ async function warp读取数据(env) {
 			items: Array.isArray(data.items) ? data.items : []
 		};
 		return 默认;
-	} catch (e) { return 默认; }
+	} catch (e) { 记录损坏键('warp.json'); return 默认; }
 }
 async function warp保存数据(env, 数据) {
+	try {
+		const 旧原文 = await env.KV.get('warp.json');
+		if (旧原文 && !安全解析JSON(旧原文).ok) { 记录损坏键('warp.json'); await 备份损坏原文(env, 'warp.json', 旧原文); }
+	} catch (e) { }
 	await env.KV.put('warp.json', JSON.stringify({ settings: 数据.settings, items: 数据.items }, null, 2));
 }
 function warp节点名称(序号) { return 'Warp备用' + (序号 + 1); }
