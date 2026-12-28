@@ -5,7 +5,7 @@ const 正式Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top
 // 测试域名自动走 test 分支静态页（固定提交避免分支缓存）；正式域名走 GitHub Pages。
 // 同一份 _worker.js/worker.js 可直接部署测试与正式，合并 main 时无需改静态地址。
 // test 分支静态文件更新后，把下面固定提交号改成最新静态提交即可。
-const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/38d2239f7f1b771bbd50422f99bd2c2c9c1e6e20';
+const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/26df6fa52301e7989f95aacc4193a80ac67700cf';
 const EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
 function 获取Pages静态页面(url, env) {
 	if (env && env.PAGES_STATIC_URL) return String(env.PAGES_STATIC_URL).replace(/\/$/, '');
@@ -7793,15 +7793,16 @@ function warp生成配置文本(item) {
 	].join('\n');
 }
 async function warp读取数据(env) {
-	const 默认 = { settings: { includeInSub: true }, items: [] };
+	const 默认 = { settings: { includeInSub: true }, items: [], lastRequest: null };
 	const raw = await env.KV.get('warp.json');
 	if (!raw) return 默认;
 	try {
 		const data = JSON.parse(raw);
-		if (Array.isArray(data)) return { settings: { includeInSub: true }, items: data }; // 旧版纯数组格式
+		if (Array.isArray(data)) return { settings: { includeInSub: true }, items: data, lastRequest: null }; // 旧版纯数组格式
 		if (data && typeof data === 'object') return {
 			settings: { includeInSub: data.settings?.includeInSub !== false },
-			items: Array.isArray(data.items) ? data.items : []
+			items: Array.isArray(data.items) ? data.items : [],
+			lastRequest: (data.lastRequest && typeof data.lastRequest === 'object') ? data.lastRequest : null
 		};
 		return 默认;
 	} catch (e) { 记录损坏键('warp.json'); return 默认; }
@@ -7811,7 +7812,7 @@ async function warp保存数据(env, 数据) {
 		const 旧原文 = await env.KV.get('warp.json');
 		if (旧原文 && !安全解析JSON(旧原文).ok) { 记录损坏键('warp.json'); await 备份损坏原文(env, 'warp.json', 旧原文); }
 	} catch (e) { }
-	await env.KV.put('warp.json', JSON.stringify({ settings: 数据.settings, items: 数据.items }, null, 2));
+	await env.KV.put('warp.json', JSON.stringify({ settings: 数据.settings, items: 数据.items, lastRequest: 数据.lastRequest || null }, null, 2));
 }
 function warp节点名称(序号) { return 'Warp备用' + (序号 + 1); }
 function warp解析端点(item) {
@@ -7971,6 +7972,11 @@ async function warp处理请求(request, env, 访问路径) {
 			const count = parseInt(body.count, 10);
 			if (!Number.isInteger(count) || count < 1 || count > 10) return warpJSON响应({ success: false, error: '生成条数须为 1 到 10 的整数' }, 400);
 			const 数据 = await warp读取数据(env);
+			// 幂等：同一 requestId 重复请求（前端自动重试）直接返回上次结果，不重复注册
+			const requestId = (typeof body.requestId === 'string' && body.requestId.length <= 64) ? body.requestId : '';
+			if (requestId && 数据.lastRequest && 数据.lastRequest.id === requestId) {
+				return warpJSON响应({ success: true, message: 数据.lastRequest.message || '已生成', generated: 数据.lastRequest.generated || 0, settings: 数据.settings, data: 带配置(数据) });
+			}
 			const generated = [];
 			let failError = null;
 			for (let i = 0; i < count; i++) {
@@ -7983,11 +7989,15 @@ async function warp处理请求(request, env, 访问路径) {
 					break;
 				}
 			}
-			if (generated.length > 0) await warp保存数据(env, 数据);
+			const 结果消息 = failError ? ('已生成 ' + generated.length + ' 条，其余失败：' + failError) : ('已生成 ' + generated.length + ' 条 Warp 配置');
+			if (generated.length > 0) {
+				if (requestId) 数据.lastRequest = { id: requestId, generated: generated.length, message: 结果消息, at: new Date().toISOString() };
+				await warp保存数据(env, 数据);
+			}
 			if (failError && generated.length === 0) return warpJSON响应({ success: false, error: '生成失败：' + failError }, 502);
 			return warpJSON响应({
 				success: true,
-				message: failError ? ('已生成 ' + generated.length + ' 条，其余失败：' + failError) : ('已生成 ' + generated.length + ' 条 Warp 配置'),
+				message: 结果消息,
 				generated: generated.length,
 				settings: 数据.settings,
 				data: 带配置(数据)
