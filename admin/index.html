@@ -18774,39 +18774,6 @@
 
 			<div id="schemaStatus" style="margin:0 0 12px; font-size:13px; opacity:.85; line-height:1.7;"></div>
 
-			<!-- Warp 配置模块 -->
-			<div class="module collapsed" id="warpModule">
-				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this); loadWarpList();">
-					<span class="module-label">🌀 Warp 配置</span>
-					<svg class="collapse-icon" viewBox="0 0 24 24">
-						<path d="M7 10l5 5 5-5z" />
-					</svg>
-				</div>
-				<div class="module-content">
-					<p style="margin:0 0 12px; line-height:1.7;">生成免费 Warp（WireGuard）配置作为备用线路：流量直连 Warp，<strong>不占 Worker 请求额度</strong>，节点全挂时兜底。开启下方开关后，Warp 节点会随订阅链接一起下发到客户端（支持通用订阅、Clash/Mihomo、Sing-box），不用逐条复制；也可以逐条或一键复制节点链接，粘贴到 v2rayNG/v2rayN 从剪贴板导入；复制配置/下载 .conf 用于 WireGuard 官方客户端或手动新建。</p>
-					<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
-						<label style="display:flex; gap:8px; align-items:center; cursor:pointer;">
-							<input type="checkbox" id="warpIncludeInSub" checked onchange="toggleWarpIncludeInSub(this)">
-							<span>订阅包含 Warp 节点</span>
-						</label>
-						<span style="opacity:.85;">开启后订阅链接持有者即可拿到 Warp 配置（含私钥），请勿外传订阅链接。</span>
-					</div>
-					<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
-						<label for="warpCount">生成条数</label>
-						<input type="number" id="warpCount" min="1" max="10" step="1" value="1" style="width:80px;">
-						<button type="button" class="btn btn-primary" id="warpGenerateBtn" onclick="generateWarp()">生成 Warp 配置</button>
-						<button type="button" class="btn btn-danger" id="warpClearBtn" onclick="clearWarp()">清空全部</button>
-					</div>
-					<div id="warpStatus" style="margin-bottom:12px;"></div>
-					<div id="warpCopyAll" style="display:none; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
-						<button type="button" class="btn btn-primary" onclick="copyAllWarpLinks()">一键复制全部节点链接</button>
-						<button type="button" class="btn" onclick="copyAllWarpConfs()">一键复制全部配置</button>
-					</div>
-					<div id="warpList"></div>
-					<p style="margin:12px 0 0; line-height:1.7; opacity:.85;">说明：删除/清空只删本地记录，不注销 Warp 设备；私钥仅保存在 KV 与本后台，请勿外传配置。生成接口为非官方注册接口，若失败请稍后再试。</p>
-				</div>
-			</div>
-
 			<!-- Cloudflare Workers/Pages 使用统计模块 -->
 			<div class="module cf-usage-module collapsed" id="cfUsageModule" data-state="ok">
 				<div class="module-title"
@@ -19089,6 +19056,39 @@
 						<h4 style="margin-bottom: 12px; color: #374151;">📊 数据预览</h4>
 						<pre id="grzyPreview" style="background: #1f2937; color: #e5e7eb; padding: 12px; border-radius: 8px; font-family: 'Fira Code', monospace; font-size: 13px; overflow-x: auto; max-height: 300px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;"></pre>
 					</div>
+				</div>
+			</div>
+
+			<!-- Warp 配置模块 -->
+			<div class="module collapsed" id="warpModule">
+				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this); loadWarpList();">
+					<span class="module-label">🌀 Warp 配置</span>
+					<svg class="collapse-icon" viewBox="0 0 24 24">
+						<path d="M7 10l5 5 5-5z" />
+					</svg>
+				</div>
+				<div class="module-content">
+					<p style="margin:0 0 12px; line-height:1.7;">生成免费 Warp（WireGuard）配置作为备用线路：流量直连 Warp，<strong>不占 Worker 请求额度</strong>，节点全挂时兜底。开启下方开关后，Warp 节点会随订阅链接一起下发到客户端（支持通用订阅、Clash/Mihomo、Sing-box），不用逐条复制；也可以逐条或一键复制节点链接，粘贴到 v2rayNG/v2rayN 从剪贴板导入；复制配置/下载 .conf 用于 WireGuard 官方客户端或手动新建。</p>
+					<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+						<label style="display:flex; gap:8px; align-items:center; cursor:pointer;">
+							<input type="checkbox" id="warpIncludeInSub" checked onchange="toggleWarpIncludeInSub(this)">
+							<span>订阅包含 Warp 节点</span>
+						</label>
+						<span style="opacity:.85;">开启后订阅链接持有者即可拿到 Warp 配置（含私钥），请勿外传订阅链接。</span>
+					</div>
+					<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px;">
+						<label for="warpCount">生成条数</label>
+						<input type="number" id="warpCount" min="1" max="10" step="1" value="1" style="width:80px;">
+						<button type="button" class="btn btn-primary" id="warpGenerateBtn" onclick="generateWarp()">生成 Warp 配置</button>
+						<button type="button" class="btn btn-danger" id="warpClearBtn" onclick="clearWarp()">清空全部</button>
+					</div>
+					<div id="warpStatus" style="margin-bottom:12px;"></div>
+					<div id="warpCopyAll" style="display:none; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+						<button type="button" class="btn btn-primary" onclick="copyAllWarpLinks()">一键复制全部节点链接</button>
+						<button type="button" class="btn" onclick="copyAllWarpConfs()">一键复制全部配置</button>
+					</div>
+					<div id="warpList"></div>
+					<p style="margin:12px 0 0; line-height:1.7; opacity:.85;">说明：删除/清空只删本地记录，不注销 Warp 设备；私钥仅保存在 KV 与本后台，请勿外传配置。生成接口为非官方注册接口，若失败请稍后再试。</p>
 				</div>
 			</div>
 
