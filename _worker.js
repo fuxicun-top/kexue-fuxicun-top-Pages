@@ -5,7 +5,7 @@ const 正式Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top
 // 测试域名自动走 test 分支静态页（固定提交避免分支缓存）；正式域名走 GitHub Pages。
 // 同一份 _worker.js/worker.js 可直接部署测试与正式，合并 main 时无需改静态地址。
 // test 分支静态文件更新后，把下面固定提交号改成最新静态提交即可。
-const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/fdd85db17e942a57ffbaa36c81a9cc81d4eb3540';
+const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/8699b7dad1f239d15da18b5e8c7db05e5302aea1';
 const EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
 function 获取Pages静态页面(url, env) {
 	if (env && env.PAGES_STATIC_URL) return String(env.PAGES_STATIC_URL).replace(/\/$/, '');
@@ -7910,10 +7910,23 @@ function warp注入Singbox(jsonText, items) {
 	} catch (e) { return jsonText; }
 }
 async function warp注册一条() {
+	// 注册接口偶发耗时/连接异常会导致边缘 502，内置重试 3 次（每次换新密钥对），间隔递增
+	let 最后错误 = null;
+	for (let 尝试 = 1; 尝试 <= 3; 尝试++) {
+		try { return await warp注册一次(); } catch (e) {
+			最后错误 = e;
+			if (尝试 < 3) await new Promise(r => setTimeout(r, 尝试 * 500));
+		}
+	}
+	throw new Error('Warp 注册连续 3 次失败：' + (最后错误 ? 最后错误.message : '未知错误'));
+}
+async function warp注册一次() {
 	const privateKeyBytes = crypto.getRandomValues(new Uint8Array(32));
 	const basePoint = new Uint8Array(32); basePoint[0] = 9;
 	const publicKeyBytes = warpX25519(privateKeyBytes, basePoint);
-	const resp = await fetch('https://api.cloudflareclient.com/v0a2158/reg', {
+	let resp;
+	try {
+		resp = await fetch('https://api.cloudflareclient.com/v0a2158/reg', {
 		method: 'POST',
 		headers: {
 			'Content-Type': 'application/json',
@@ -7929,9 +7942,17 @@ async function warp注册一条() {
 			serial_number: '',
 			locale: 'zh_CN'
 		})
-	});
-	if (!resp.ok) throw new Error('Warp 注册接口返回 ' + resp.status + '，可能接口变更或触发限流，请稍后再试');
-	const data = await resp.json();
+		, signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(8000) : undefined
+		});
+	} catch (e) {
+		const 类型 = (e && e.name) ? e.name : 'Error';
+		throw new Error('Warp 注册接口网络异常（' + 类型 + (类型 === 'TimeoutError' || 类型 === 'AbortError' ? '，请求超时' : '') + '：' + (e && e.message ? e.message : e) + '）');
+	}
+	if (!resp.ok) {
+		const 详情 = await resp.text().catch(() => '');
+		throw new Error('Warp 注册接口返回状态 ' + resp.status + (resp.status === 429 ? '（疑似触发限流）' : '（可能接口变更或临时故障）') + (详情 ? '：' + 详情.slice(0, 120) : '') + '，请稍后再试');
+	}
+	const data = await resp.json().catch(() => { throw new Error('Warp 注册接口返回非 JSON 数据（状态 ' + resp.status + '），可能接口已变更'); });
 	const cfg = data && data.config;
 	if (!cfg || !cfg.client_id || !cfg.peers || !cfg.peers[0] || !cfg.peers[0].public_key || !cfg.interface || !cfg.interface.addresses) {
 		throw new Error('Warp 注册接口返回结构异常，可能接口已变更');
