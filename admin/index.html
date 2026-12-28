@@ -28564,13 +28564,13 @@ html.dark-mode #warpCount{background:#2a2118;color:#fed7aa}
 				versionBadge.style.display = 'flex';
 				versionBadge.title = `当前版本: ${versionValue.textContent}`;
 			} else {
-				versionValue.textContent = '';
+				versionValue.textContent = 'v2.1.0';
 				cachedCurrentVersionNumber = 0;
 				cachedCurrentVersionFullText = '';
 				versionBadge.dataset.health = '';
-				versionBadge.hidden = true;
-				versionBadge.style.display = 'none';
-				versionBadge.title = '当前版本';
+				versionBadge.hidden = false;
+				versionBadge.style.display = 'flex';
+				versionBadge.title = '当前版本未知（无后端/静态预览）';
 			}
 		}
 
