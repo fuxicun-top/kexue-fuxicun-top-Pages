@@ -29927,6 +29927,9 @@ input:focus,select:focus,textarea:focus{outline-color:#f97316!important;border-c
 			return total;
 		}
 
+
+		function isStaticPreview(){var h=location.hostname;return location.protocol==='file:'||h.endsWith('.github.io')||h.includes('githack')||h.includes('rawgit');}
+		function showStaticPreviewBanner(){if(document.getElementById('staticPreviewBanner'))return;var d=document.createElement('div');d.id='staticPreviewBanner';d.textContent='静态预览模式：无后端数据，界面显示为默认值，正式部署后显示真实配置。';d.style.cssText='background:#fff7ed;color:#9a3412;border:1px solid #fdba74;border-radius:12px;padding:10px 14px;margin:12px;font-size:13px;text-align:center';document.body.prepend(d);}
 		async function loadConfig() {
 			try {
 				// 禁用 Rocket Loader 对该请求的影响
@@ -29947,9 +29950,9 @@ input:focus,select:focus,textarea:focus{outline-color:#f97316!important;border-c
 				document.title = `${currentConfig.优选订阅生成?.SUBNAME || '小周CF科学'} 设置页面 - 管理后台`;
 			} catch (error) {
 				updateVersionBadge('');
-				// 配置都拿不到时版本号也没了，放行等待者（此时按"不支持"处理，向导会说明原因）
 				markNodeConfigVersionReady();
-				showToast('加载配置失败: ' + error.message, 'error');
+				if (isStaticPreview()) showStaticPreviewBanner();
+				else showToast('加载配置失败: ' + error.message, 'error');
 			}
 		}
 
