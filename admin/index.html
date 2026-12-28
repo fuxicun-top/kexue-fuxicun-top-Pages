@@ -9498,6 +9498,79 @@
 			margin-top: 20px
 		}
 
+		/* Telegram 通知教程与 Chat ID 获取按钮 */
+		.tg-guide {
+			background: #fff7ed;
+			border: 1px solid #fed7aa;
+			border-radius: 12px;
+			padding: 12px 16px;
+			margin-bottom: 20px;
+			font-size: 13px;
+			line-height: 1.7;
+			color: #7c4a12;
+			text-align: left
+		}
+
+		.tg-guide summary {
+			cursor: pointer;
+			font-weight: 600;
+			font-size: 14px;
+			color: #9a5b13
+		}
+
+		.tg-guide ol {
+			margin: 8px 0 0;
+			padding-left: 20px
+		}
+
+		.tg-guide code {
+			background: rgba(246, 130, 31, .14);
+			border-radius: 4px;
+			padding: 0 4px;
+			font-family: inherit;
+			font-weight: 600
+		}
+
+		html.dark-mode .tg-guide {
+			background: var(--dark-panel);
+			border-color: var(--dark-border);
+			color: var(--dark-sub)
+		}
+
+		html.dark-mode .tg-guide summary {
+			color: var(--dark-heading)
+		}
+
+		.tg-chatid-row {
+			display: flex;
+			gap: 10px;
+			align-items: stretch
+		}
+
+		.tg-chatid-row input {
+			flex: 1;
+			min-width: 0
+		}
+
+		.btn-get-chatid {
+			flex: 0 0 auto;
+			white-space: nowrap;
+			align-self: stretch;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center
+		}
+
+		@media (max-width: 480px) {
+			.tg-chatid-row {
+				flex-direction: column
+			}
+
+			.btn-get-chatid {
+				width: 100%
+			}
+		}
+
 		@media (max-width: 768px) {
 			.subapi-buttons {
 				display: grid !important;
@@ -20884,14 +20957,25 @@
 		<div class="modal" onclick="event.stopPropagation()">
 			<button type="button" class="modal-close" onclick="closeTelegramConfigModal()" aria-label="关闭">×</button>
 			<h2 class="subapi-modal-title">🤖 TelegramBot 通知参数配置</h2>
+			<details class="tg-guide" open>
+				<summary>📖 新手教程：Bot Token 和 Chat ID 怎么获取？</summary>
+				<ol>
+					<li>打开 Telegram，搜索并打开 <code>@BotFather</code>，发送 <code>/newbot</code>，按提示给机器人起名字和用户名，创建成功后它会发来一串 <b>Bot Token</b>，复制填到下方。</li>
+					<li>打开你刚创建的机器人，给它发送任意一条消息（比如 <code>hello</code>）。</li>
+					<li>回到这里点「获取我的 Chat ID」，会自动填入；也可以在 Telegram 找 <code>@userinfobot</code> 查询后手动填写。</li>
+					<li>填好后点「可用性验证」，通过再点「保存」，最后在消息通知设置里勾选启用。</li>
+				</ol>
+			</details>
 			<div class="form-group subapi-form-group">
 				<label>Bot Token</label>
 				<input type="text" id="telegramBotToken" placeholder="输入Telegram Bot Token">
 			</div>
 			<div class="form-group subapi-form-group">
 				<label>Chat ID</label>
-				<input type="text" id="telegramChatID" placeholder="输入Telegram Chat ID">
-				<button type="button" class="btn btn-secondary btn-get-chatid" onclick="getMyChatID()" id="getChatIDBtn">获取我的Chat ID</button>
+				<div class="tg-chatid-row">
+					<input type="text" id="telegramChatID" placeholder="输入Telegram Chat ID">
+					<button type="button" class="btn btn-primary btn-get-chatid" onclick="getMyChatID()" id="getChatIDBtn">获取我的 Chat ID</button>
+				</div>
 			</div>
 			<div id="telegramStatus" class="subapi-status"></div>
 			<div class="subapi-buttons">
@@ -39608,7 +39692,7 @@
 				statusEl.style.display = 'block';
 			} finally {
 				btn.disabled = false;
-				btn.textContent = '获取我的Chat ID';
+				btn.textContent = '获取我的 Chat ID';
 			}
 		}
 
