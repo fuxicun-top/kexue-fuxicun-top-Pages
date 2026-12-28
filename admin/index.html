@@ -18829,7 +18829,40 @@
 				background: rgba(0, 0, 0, .55);
 			}
 		}
-	</style>
+	/* 样式一致性优化 */
+.btn-danger{background:linear-gradient(135deg,#ef4444,#dc2626)!important;color:#fff!important;box-shadow:0 4px 14px rgba(220,38,38,.35)!important;border:none!important}
+.btn-danger:hover{filter:brightness(1.08)}
+select{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23888' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;padding-right:38px!important}
+a{color:#f97316}
+.toast{border-radius:12px!important}
+input:focus,select:focus,textarea:focus{outline-color:#f97316!important;border-color:#f97316!important}
+
+.module-icon--home{color:#f97316}.module-icon--warp{color:#0ea5e9}
+#warpIncludeInSub{appearance:none;-webkit-appearance:none;width:18px;height:18px;border-radius:5px;border:2px solid #f97316;cursor:pointer;position:relative;flex:none}
+#warpIncludeInSub:checked{background:linear-gradient(135deg,#fb923c,#f97316)}
+#warpIncludeInSub:checked::after{content:"✓";color:#fff;font-size:13px;position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+#warpCount{border-radius:10px;padding:9px 10px;font-size:14px}
+/* 按钮颜色成体系：配置类紫、测试优选类绿、二维码分享类青、主操作橙、次操作灰、危险红 */
+.btn-notification-config,.btn-search-proxy,.btn-xmux-detail{background:linear-gradient(135deg,#a78bfa,#8b5cf6)!important;color:#fff!important}
+.btn-verify-api,.btn-test-api{background:linear-gradient(135deg,#34d399,#10b981)!important;color:#fff!important}
+.btn-qrcode{background:linear-gradient(135deg,#22d3ee,#0891b2)!important;color:#fff!important}
+.btn{border-radius:12px}
+.modal-close{border-radius:10px}
+
+#warpCount{border:2px solid #fdba74!important;background:#fff7ed;border-radius:12px!important;padding:10px 12px!important;font-size:15px;font-weight:600;text-align:center;min-height:44px;box-sizing:border-box}
+html.dark-mode #warpCount{background:#2a2118;color:#fed7aa}
+.warp-count{display:flex;align-items:center;gap:8px}
+
+/* 按钮六色体系：橙=主操作 保存/生成/确认；红=危险 删除/清空/重置；灰=次操作 取消/关闭/刷新；紫=配置类 参数/模板/代理设置；绿=测试优选类 测速/验证/在线优选；青=分享类 二维码/复制/下载 */
+.btn-primary,.btn-confirm-api,.btn-confirm-alpn,.btn-confirm-skip-verify,.btn-get-chatid{background:linear-gradient(135deg,#fb923c,#f97316)!important;color:#fff!important}
+.btn-danger,.btn-clear-config,.btn-reset,.btn-confirm-reset{background:linear-gradient(135deg,#ef4444,#dc2626)!important;color:#fff!important}
+.btn-secondary,.btn-cancel-api,.btn-close-api,.btn-close-modal,.btn-version-close,.btn-uuid-close,.btn-ghost,.btn-outline{background:linear-gradient(135deg,#9ca3af,#6b7280)!important;color:#fff!important}
+.btn-notification-config,.btn-search-proxy,.btn-xmux-detail,.btn-chain-proxy,.btn-chain-add,.btn-path-template-config,.btn-ech-help,.btn-proxyip-help,.btn-append-api,.btn-append-results{background:linear-gradient(135deg,#a78bfa,#8b5cf6)!important;color:#fff!important}
+.btn-verify-api,.btn-test-api,.btn-online-optimize,.btn-api-optimize,.btn-alpn-safe,.btn-ech-chrome,.btn-ech-firefox{background:linear-gradient(135deg,#34d399,#10b981)!important;color:#fff!important}
+.btn-qrcode,.btn-version-copy,.btn-version-download,.btn-uuid-copy,.btn-all-logs,.btn-version-changelog{background:linear-gradient(135deg,#22d3ee,#0891b2)!important;color:#fff!important}
+.btn-ech-disable,.btn-hosts-warning,.btn-local-warning{background:linear-gradient(135deg,#fbbf24,#f59e0b)!important;color:#fff!important}
+.btn-ech-option{background:linear-gradient(135deg,#a78bfa,#8b5cf6)!important;color:#fff!important}.btn-mode-toggle{background:linear-gradient(135deg,#4b5563,#374151)!important;color:#fff!important}
+</style>
 
 </head>
 
@@ -19173,10 +19206,10 @@
 					</div>
 					<div class="warp-toolbar">
 						<span class="warp-count"><label for="warpCount">生成条数</label>
-						<input type="number" id="warpCount" min="1" max="10" step="1" value="1" style="border:2px solid #fdba74;background:#fff7ed;border-radius:12px;padding:10px 12px;font-size:15px;font-weight:600;text-align:center;min-height:44px;box-sizing:border-box;width:90px"></span>
+						<input type="number" id="warpCount" min="1" max="10" step="1" value="1"></span>
 						<button type="button" class="btn btn-primary" id="warpGenerateBtn" onclick="generateWarp()">生成 Warp 配置</button>
-						<button type="button" class="btn btn-secondary" id="warpRefreshBtn" style="background:linear-gradient(135deg,#9ca3af,#6b7280);color:#fff;border-radius:12px" onclick="refreshWarpList()">刷新列表</button>
-						<button type="button" class="btn btn-danger" id="warpClearBtn" style="background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;border-radius:12px" onclick="clearWarp()">清空全部</button>
+						<button type="button" class="btn btn-secondary" id="warpRefreshBtn" onclick="refreshWarpList()">刷新列表</button>
+						<button type="button" class="btn btn-danger" id="warpClearBtn" onclick="clearWarp()">清空全部</button>
 					</div>
 					<div id="warpStatus" style="margin-bottom:12px;"></div>
 					<div id="warpCopyAll" class="warp-copy-all" style="display:none;">
@@ -19184,7 +19217,7 @@
 						<button type="button" class="btn" onclick="copyAllWarpConfs()">一键复制全部配置</button>
 					</div>
 					<div id="warpList"></div>
-					<p style="margin:12px 0 0; line-height:1.7; opacity:.85;">删除/清空会同步注销 Warp 设备。批量生成每条间隔约 2 秒，10 条需数十秒，请勿刷新；限流时已生成的保留，稍后补生成即可。</p>
+					<p style="margin:12px 0 0; line-height:1.7; opacity:.85;">删除/清空只删本地记录，闲置设备由 Cloudflare 自动回收。批量生成每条间隔约 2 秒，10 条需数十秒，请勿刷新；限流时已生成的保留，稍后补生成即可。</p>
 				</div>
 			</div>
 
@@ -22980,39 +23013,6 @@
 					}
 				}
 			
-/* 样式一致性优化 */
-.btn-danger{background:linear-gradient(135deg,#ef4444,#dc2626)!important;color:#fff!important;box-shadow:0 4px 14px rgba(220,38,38,.35)!important;border:none!important}
-.btn-danger:hover{filter:brightness(1.08)}
-select{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23888' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;padding-right:38px!important}
-a{color:#f97316}
-.toast{border-radius:12px!important}
-input:focus,select:focus,textarea:focus{outline-color:#f97316!important;border-color:#f97316!important}
-
-.module-icon--home{color:#f97316}.module-icon--warp{color:#0ea5e9}
-#warpIncludeInSub{appearance:none;-webkit-appearance:none;width:18px;height:18px;border-radius:5px;border:2px solid #f97316;cursor:pointer;position:relative;flex:none}
-#warpIncludeInSub:checked{background:linear-gradient(135deg,#fb923c,#f97316)}
-#warpIncludeInSub:checked::after{content:"✓";color:#fff;font-size:13px;position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
-#warpCount{border-radius:10px;padding:9px 10px;font-size:14px}
-/* 按钮颜色成体系：配置类紫、测试优选类绿、二维码分享类青、主操作橙、次操作灰、危险红 */
-.btn-notification-config,.btn-search-proxy,.btn-xmux-detail{background:linear-gradient(135deg,#a78bfa,#8b5cf6)!important;color:#fff!important}
-.btn-verify-api,.btn-test-api{background:linear-gradient(135deg,#34d399,#10b981)!important;color:#fff!important}
-.btn-qrcode{background:linear-gradient(135deg,#22d3ee,#0891b2)!important;color:#fff!important}
-.btn{border-radius:12px}
-.modal-close{border-radius:10px}
-
-#warpCount{border:2px solid #fdba74!important;background:#fff7ed;border-radius:12px!important;padding:10px 12px!important;font-size:15px;font-weight:600;text-align:center;min-height:44px;box-sizing:border-box}
-html.dark-mode #warpCount{background:#2a2118;color:#fed7aa}
-.warp-count{display:flex;align-items:center;gap:8px}
-
-/* 按钮六色体系：橙=主操作 保存/生成/确认；红=危险 删除/清空/重置；灰=次操作 取消/关闭/刷新；紫=配置类 参数/模板/代理设置；绿=测试优选类 测速/验证/在线优选；青=分享类 二维码/复制/下载 */
-.btn-primary,.btn-confirm-api,.btn-confirm-alpn,.btn-confirm-skip-verify,.btn-get-chatid{background:linear-gradient(135deg,#fb923c,#f97316)!important;color:#fff!important}
-.btn-danger,.btn-clear-config,.btn-reset,.btn-confirm-reset{background:linear-gradient(135deg,#ef4444,#dc2626)!important;color:#fff!important}
-.btn-secondary,.btn-cancel-api,.btn-close-api,.btn-close-modal,.btn-version-close,.btn-uuid-close,.btn-ghost,.btn-outline{background:linear-gradient(135deg,#9ca3af,#6b7280)!important;color:#fff!important}
-.btn-notification-config,.btn-search-proxy,.btn-xmux-detail,.btn-chain-proxy,.btn-chain-add,.btn-path-template-config,.btn-ech-help,.btn-proxyip-help,.btn-append-api,.btn-append-results{background:linear-gradient(135deg,#a78bfa,#8b5cf6)!important;color:#fff!important}
-.btn-verify-api,.btn-test-api,.btn-online-optimize,.btn-api-optimize,.btn-alpn-safe,.btn-ech-chrome,.btn-ech-firefox{background:linear-gradient(135deg,#34d399,#10b981)!important;color:#fff!important}
-.btn-qrcode,.btn-version-copy,.btn-version-download,.btn-uuid-copy,.btn-all-logs,.btn-version-changelog{background:linear-gradient(135deg,#22d3ee,#0891b2)!important;color:#fff!important}
-.btn-ech-disable,.btn-hosts-warning,.btn-local-warning{background:linear-gradient(135deg,#fbbf24,#f59e0b)!important;color:#fff!important}
-.btn-ech-option{background:linear-gradient(135deg,#a78bfa,#8b5cf6)!important;color:#fff!important}.btn-mode-toggle{background:linear-gradient(135deg,#4b5563,#374151)!important;color:#fff!important}
 </style>
 		</head>
 
@@ -35287,7 +35287,7 @@ html.dark-mode #warpCount{background:#2a2118;color:#fed7aa}
 		}
 		async function clearWarp() {
 			if (!warpItems.length) { showToast('暂无可清空的配置', 'warning'); return; }
-			if (!confirm('确定清空全部 Warp 配置？将同步注销对应 Warp 设备。')) return;
+			if (!confirm('确定清空全部 Warp 配置？')) return;
 			try {
 				const { res, data } = await fetchAdminJson('/admin/warp/clear', { method: 'POST' });
 				if (!res.ok || !data.success) throw new Error(data.error || '清空失败');
