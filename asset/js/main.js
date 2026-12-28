@@ -36,6 +36,55 @@ var iUp = (function () {
 })();
 yiyan = "";
 
+// ===== 安全转义与链接校验（主页配置/一言均为外部数据，拼页面前必须处理）=====
+function escapeHtmlText(value) {
+	return String(value == null ? '' : value)
+		.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+// 只允许 http/https/mailto、站内相对路径与 # 锚点，其余（如 javascript:）一律拒绝
+function safeHref(value) {
+	var href = String(value == null ? '' : value).trim();
+	if (!href) return '';
+	if (href.charAt(0) === '#') return href;
+	if (/^(https?:|mailto:)/i.test(href)) return href;
+	if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return '';
+	if (href.indexOf('//') === 0) return 'https:' + href;
+	return href;
+}
+function safeTarget(value) {
+	return (value === '_blank' || value === '_self' || value === '_parent' || value === '_top') ? value : '';
+}
+function safeIconClass(value) {
+	var cls = String(value == null ? '' : value).trim();
+	return /^[A-Za-z0-9 _-]+$/.test(cls) ? cls : '';
+}
+// 背景图只接受 http/https 或相对路径
+function safeBgUrl(value) {
+	var url = String(value == null ? '' : value).trim();
+	if (!url || /["'()\\\s]/.test(url)) return '';
+	if (/^https?:\/\//i.test(url)) return url;
+	if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.indexOf('//') === 0) return '';
+	return url;
+}
+// 后台「默认一言文案」是管理员自填 HTML：保留排版标签，剥离脚本类危险内容
+function sanitizeDefaultDescription(html) {
+	var tpl = document.createElement('template');
+	tpl.innerHTML = String(html == null ? '' : html);
+	var bad = tpl.content.querySelectorAll('script,iframe,object,embed,link,meta,form,base');
+	bad.forEach(function (el) { el.remove(); });
+	tpl.content.querySelectorAll('*').forEach(function (el) {
+		Array.prototype.slice.call(el.attributes).forEach(function (attr) {
+			var name = attr.name.toLowerCase();
+			if (name.indexOf('on') === 0 || name === 'srcdoc' || name === 'formaction') el.removeAttribute(attr.name);
+			if ((name === 'href' || name === 'src' || name === 'xlink:href') && !safeHref(attr.value)) el.removeAttribute(attr.name);
+			if (name === 'style' && /expression|javascript:/i.test(attr.value)) el.removeAttribute(attr.name);
+		});
+	});
+	return tpl.innerHTML;
+}
+
+
 // 文字高亮处理函数
 function processTextWithHighlights(text) {
 	// 定义需要高亮的文字和对应的样式类
@@ -72,24 +121,16 @@ function processTextWithHighlights(text) {
 		{ word: '思考', class: 'highlight-cyan' }
 	];
 	
-	var processedText = text;
-	
-	// 应用高亮规则
-	highlightRules.forEach(function(rule) {
-		var regex = new RegExp(rule.word, 'g');
-		processedText = processedText.replace(regex, '<span class="' + rule.class + '">' + rule.word + '</span>');
-	});
-	
-	// 随机高亮方案：根据字符长度随机选择字符进行高亮
-	var randomHighlightedText = addRandomHighlights(processedText);
+	// 随机高亮方案：根据字符长度随机选择字符进行高亮（纯文本输入，输出已转义）
+	var randomHighlightedText = addRandomHighlights(String(text == null ? '' : text));
 	
 	return randomHighlightedText;
 }
 
 // 随机高亮函数
 function addRandomHighlights(text) {
-	// 移除已有的HTML标签，只处理纯文本
-	var cleanText = text.replace(/<[^>]*>/g, '');
+	// 输入为纯文本（未转义），逐字输出时转义，避免外部内容注入
+	var cleanText = text;
 	var textLength = cleanText.length;
 	
 	// 根据文本长度决定随机高亮的字符数量
@@ -132,40 +173,46 @@ function addRandomHighlights(text) {
 		];
 		var randomClassIndex = Math.floor(Math.random() * highlightClasses.length);
 		var highlightClass = highlightClasses[randomClassIndex];
-		result[index] = '<span class="' + highlightClass + '">' + char + '</span>';
+		result[index] = '<span class="' + highlightClass + '">' + escapeHtmlText(char) + '</span>';
 	});
 	
-	return result.join('');
+	return result.map(function (part) {
+		return part.indexOf('<span ') === 0 ? part : escapeHtmlText(part);
+	}).join('');
 }
 
 $(document).ready(function () {
 
-	// 获取一言数据——等 KV 加载完成后执行，确保使用正确的 API 地址
-	if (_kvReady) {
-	  _kvReady.then(function (data) {
-		var hitokotoUrl = window._grzyHitokotoApi || 'https://v1.hitokoto.cn';
-		fetch(hitokotoUrl).then(function (res) {
+	// 获取一言数据：优先一言 API，失败/超时/返回空才用后台默认文案兜底
+	function showDefaultDescription(data) {
+		var fallback = data && data.defaultDescription ? String(data.defaultDescription).trim() : '';
+		if (fallback) $('#description').html(sanitizeDefaultDescription(fallback));
+		// 默认文案也为空则保留页面硬编码文案不动
+	}
+	function loadHitokoto(data) {
+		var hitokotoUrl = (data && data.hitokotoApi) || window._grzyHitokotoApi || 'https://v1.hitokoto.cn';
+		var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+		var timer = controller ? setTimeout(function () { controller.abort(); }, 3000) : null;
+		fetch(hitokotoUrl, controller ? { signal: controller.signal } : undefined).then(function (res) {
+			if (!res.ok) throw new Error('一言接口 HTTP ' + res.status);
 			return res.json();
 		}).then(function (e) {
+			if (timer) clearTimeout(timer);
+			if (!e || !e.hitokoto || !String(e.hitokoto).trim()) throw new Error('一言接口返回为空');
 			yiyan = e.hitokoto;
-			// 处理一言文字，添加高亮效果
 			var processedHitokoto = processTextWithHighlights(e.hitokoto);
-			$('#description').html(processedHitokoto + "<br/> -「<strong>" + e.from + "</strong>」")
+			var from = e.from ? "<br/> -「<strong>" + escapeHtmlText(e.from) + "</strong>」" : '';
+			$('#description').html(processedHitokoto + from);
 		}).catch(function (err) {
-			console.error(err);
+			if (timer) clearTimeout(timer);
+			console.error('一言加载失败，使用后台默认文案兜底:', err);
+			showDefaultDescription(data);
 		});
-	  });
+	}
+	if (_kvReady) {
+	  _kvReady.then(function (data) { loadHitokoto(data || null); });
 	} else {
-	  // KV 不可用，fallback 到默认地址
-	  fetch('https://v1.hitokoto.cn').then(function (res) {
-		return res.json();
-	  }).then(function (e) {
-		yiyan = e.hitokoto;
-		var processedHitokoto = processTextWithHighlights(e.hitokoto);
-		$('#description').html(processedHitokoto + "<br/> -「<strong>" + e.from + "</strong>」")
-	  }).catch(function (err) {
-		console.error(err);
-	  });
+	  loadHitokoto(null);
 	}
 // var url = 'https://query.yahooapis.com/v1/public/yql' + 
 	// '?q=' + encodeURIComponent('select * from json where url=@url') +
@@ -240,9 +287,12 @@ $(document).on('click', 'a[href="#about"]', function(e) {
 	if (about) {
 		about.style.display = 'block';
 		// 首次打开时加载 CHANGELOG
-		if (!window._changelogLoaded) {
-			loadChangelogTimeline();
-			window._changelogLoaded = true;
+		if (!window._changelogLoaded && !window._changelogLoading) {
+			window._changelogLoading = true;
+			loadChangelogTimeline().then(function (ok) {
+				window._changelogLoading = false;
+				if (ok) window._changelogLoaded = true;
+			});
 		}
 	}
 });
@@ -253,12 +303,12 @@ $(document).on('click', '#about', function(e) {
 // 加载 CHANGELOG 渲染为时间线
 async function loadChangelogTimeline() {
 	try {
-		const res = await fetch('./CHANGELOG');
-		if (!res.ok) return;
+		const res = await fetch('./CHANGELOG?_t=' + Date.now());
+		if (!res.ok) throw new Error('CHANGELOG HTTP ' + res.status);
 		const text = await res.text();
 		const entries = parseChangelog(text);
 		const container = document.getElementById('changelog-timeline');
-		if (!container || !entries.length) return;
+		if (!container || !entries.length) throw new Error('CHANGELOG 内容为空');
 		container.innerHTML = entries.map((entry, i) => {
 			const isLast = i === entries.length - 1;
 			const dotColor = entry.type === '新增' ? '#22c55e' : entry.type === '修复' ? '#ef4444' : '#faab41';
@@ -268,8 +318,8 @@ async function loadChangelogTimeline() {
 					${!isLast ? '<div style="position: absolute; left: 4px; top: 16px; width: 2px; height: calc(100% - 6px); background: rgba(255,255,255,0.1);"></div>' : ''}
 					<div style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 14px 16px; margin-bottom: 4px;">
 						<div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
-							<span style="font-size: 13px; font-weight: 700; color: #faab41;">${entry.version}</span>
-							<span style="font-size: 11px; color: rgba(255,255,255,0.4);">${entry.date}</span>
+							<span style="font-size: 13px; font-weight: 700; color: #faab41;">${escapeHtmlText(entry.version)}</span>
+							<span style="font-size: 11px; color: rgba(255,255,255,0.4);">${escapeHtmlText(entry.date)}</span>
 						</div>
 						<ul style="list-style: none; padding: 0; margin: 0;">
 							${entry.items.map(item => {
@@ -280,14 +330,18 @@ async function loadChangelogTimeline() {
 								else if (item.startsWith('优化')) { icon = '◆'; color = '#faab41'; }
 								else if (item.startsWith('品牌')) { icon = '★'; color = '#a78bfa'; }
 								else if (item.startsWith('地址')) { icon = '→'; color = '#38bdf8'; }
-								return `<li style="color: ${color}; font-size: 13px; line-height: 1.5; margin-bottom: 2px;"><span style="margin-right: 4px;">${icon}</span>${item.replace(/^[^：：]+[：:]/, '')}</li>`;
+								return `<li style="color: ${color}; font-size: 13px; line-height: 1.5; margin-bottom: 2px;"><span style="margin-right: 4px;">${icon}</span>${escapeHtmlText(item.replace(/^[^：：]+[：:]/, ''))}</li>`;
 							}).join('')}
 						</ul>
 					</div>
 				</div>`;
 		}).join('');
+		return true;
 	} catch (e) {
 		console.error('加载更新日志失败:', e);
+		const container = document.getElementById('changelog-timeline');
+		if (container) container.innerHTML = '<p style="text-align: center; color: rgba(255,255,255,0.3); font-size: 13px;">更新日志加载失败，关闭后重新打开可重试。</p>';
+		return false;
 	}
 }
 
@@ -370,14 +424,15 @@ var _kvReady = null;
 
       // 3. 头像
       var avatarEls = document.querySelectorAll('[data-grzy="avatarUrl"]');
-      avatarEls.forEach(function (el) { if (data.avatarUrl) el.src = data.avatarUrl; });
+      avatarEls.forEach(function (el) { var u = safeBgUrl(data.avatarUrl); if (u) el.src = u; });
       var fallbackEls = document.querySelectorAll('[data-grzy="avatarFallback"]');
-      fallbackEls.forEach(function (el) { if (data.avatarFallback) el.src = data.avatarFallback; });
+      fallbackEls.forEach(function (el) { var u = safeBgUrl(data.avatarFallback); if (u) el.src = u; });
 
       // 10. 首页背景图
       if (data.bgImageUrl) {
         var bgEl = document.getElementById('bg');
-        if (bgEl) bgEl.style.backgroundImage = 'url("' + data.bgImageUrl + '")';
+        var safeBg = safeBgUrl(data.bgImageUrl);
+        if (bgEl && safeBg) bgEl.style.backgroundImage = 'url("' + safeBg + '")';
       }
 
       // 4. 昵称 & 签名
@@ -386,42 +441,68 @@ var _kvReady = null;
       var subtitleEl = document.querySelector('[data-grzy="subtitle"]');
       if (subtitleEl && data.subtitle) subtitleEl.textContent = data.subtitle;
 
-      // 5. 导航按钮（KV 数据缺失时保留页面硬编码的默认值）
+      // 5. 导航按钮（KV 数据缺失时保留页面硬编码的默认值；DOM API 构建防注入）
       if (data.navButtons && Array.isArray(data.navButtons) && data.navButtons.length > 0) {
         var navContainer = document.getElementById('grzy-navButtons');
         if (navContainer) {
-          navContainer.innerHTML = data.navButtons.map(function (btn) {
-            if (!btn.href || !btn.text) return ''; // 跳过无效数据
-            var target = btn.target ? ' target="' + btn.target + '"' : '';
-            return '<a href="' + btn.href + '" class="pill-button"' + target + '>' +
-              '<div class="pill-button-decor pill-left"></div>' +
-              '<div class="pill-button-decor pill-right"></div>' +
-              '<span class="pill-button-text">' + btn.text + '</span>' +
-              '</a>';
-          }).filter(Boolean).join('\n');
-          if (!navContainer.innerHTML) navContainer.innerHTML = '';
+          var navFrag = document.createDocumentFragment();
+          data.navButtons.forEach(function (btn) {
+            var href = btn && safeHref(btn.href);
+            if (!href || !btn.text) return;
+            var a = document.createElement('a');
+            a.href = href;
+            a.className = 'pill-button';
+            var target = safeTarget(btn.target);
+            if (target) a.target = target;
+            if (target === '_blank') a.rel = 'noopener';
+            ['pill-left', 'pill-right'].forEach(function (cls) {
+              var decor = document.createElement('div');
+              decor.className = 'pill-button-decor ' + cls;
+              a.appendChild(decor);
+            });
+            var span = document.createElement('span');
+            span.className = 'pill-button-text';
+            span.textContent = btn.text;
+            a.appendChild(span);
+            navFrag.appendChild(a);
+          });
+          if (navFrag.childNodes.length) {
+            navContainer.textContent = '';
+            navContainer.appendChild(navFrag);
+          }
         }
       }
 
-      // 6. 社交链接（KV 数据缺失时保留页面硬编码的默认值）
+      // 6. 社交链接（KV 数据缺失时保留页面硬编码的默认值；DOM API 构建防注入）
       if (data.socialLinks && Array.isArray(data.socialLinks) && data.socialLinks.length > 0) {
         var socialContainer = document.getElementById('grzy-socialLinks');
         if (socialContainer) {
-          socialContainer.innerHTML = data.socialLinks.map(function (link) {
-            if (!link.href || !link.icon) return ''; // 跳过无效数据
-            var target = link.target ? ' target="' + link.target + '"' : '';
-            // 确保 icon 有 fas/fab 前缀（与原版模板一致）
-            var iconClass = link.icon;
-            if (!iconClass.match(/^(fas|fab|far|fal)\s/)) {
-              // 根据图标类型判断前缀：github/twitter/linkedin 等品牌图标用 fab
+          var socialFrag = document.createDocumentFragment();
+          data.socialLinks.forEach(function (link) {
+            var href = link && safeHref(link.href);
+            var iconClass = link && safeIconClass(link.icon);
+            if (!href || !iconClass) return;
+            if (!/^(fas|fab|far|fal)\s/.test(iconClass)) {
               var brandIcons = ['github', 'twitter', 'linkedin', 'instagram', 'youtube', 'tiktok', 'telegram', 'discord', 'wechat', 'qq', 'weibo', 'bilibili'];
-              var isBrand = brandIcons.some(function(b) { return iconClass.indexOf(b) !== -1 || (link.title && link.title.indexOf(b) !== -1); });
+              var isBrand = brandIcons.some(function (b) { return iconClass.indexOf(b) !== -1 || (link.title && String(link.title).indexOf(b) !== -1); });
               iconClass = (isBrand ? 'fab ' : 'fas ') + iconClass;
             }
-            return '<a href="' + link.href + '" class="contact-icon"' + target + ' title="' + (link.title || '') + '">' +
-              '<i class="' + iconClass + '"></i></a>';
-          }).filter(Boolean).join('\n');
-          if (!socialContainer.innerHTML) socialContainer.innerHTML = '';
+            var a = document.createElement('a');
+            a.href = href;
+            a.className = 'contact-icon';
+            var target = safeTarget(link.target);
+            if (target) a.target = target;
+            if (target === '_blank') a.rel = 'noopener';
+            if (link.title) a.title = link.title;
+            var icon = document.createElement('i');
+            icon.className = iconClass;
+            a.appendChild(icon);
+            socialFrag.appendChild(a);
+          });
+          if (socialFrag.childNodes.length) {
+            socialContainer.textContent = '';
+            socialContainer.appendChild(socialFrag);
+          }
         }
       }
 
@@ -436,7 +517,7 @@ var _kvReady = null;
       var beianEl = document.querySelector('[data-grzy="beianText"]');
       if (beianEl) beianEl.textContent = data.beianText || beianEl.textContent;
       var beianLink = beianEl ? beianEl.closest('a') : null;
-      if (data.beianUrl && beianLink) beianLink.href = data.beianUrl;
+      if (data.beianUrl && beianLink && safeHref(data.beianUrl)) beianLink.href = safeHref(data.beianUrl);
 
       // 更新 originalTitle 以便动态标题使用
       if (data.pageTitle) {

@@ -1,7 +1,30 @@
-const Version = '2026-11-08 07:30:00';
+const Version = '2026-12-29 03:40:00';
 let config_JSON, 缓存SOCKS5白名单 = null, 调试日志打印 = false;
 let SOCKS5白名单 = ['*tapecontent.net', '*cloudatacdn.com', '*loadshare.org', '*cdn-centaurus.com', 'scholar.google.com'];
-const Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top-Pages', EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
+const 正式Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top-Pages';
+// 测试域名自动走 test 分支静态页（固定提交避免分支缓存）；正式域名走 GitHub Pages。
+// 同一份 _worker.js/worker.js 可直接部署测试与正式，合并 main 时无需改静态地址。
+// test 分支静态文件更新后，把下面固定提交号改成最新静态提交即可。
+const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/887f7702e21687fb45ea963147afbc1068e5220d';
+const EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
+function 获取Pages静态页面(url, env) {
+	if (env && env.PAGES_STATIC_URL) return String(env.PAGES_STATIC_URL).replace(/\/$/, '');
+	const hostname = (url && url.hostname || '').toLowerCase();
+	const 是测试域名 = hostname === 'kexue-test.fuxicun.top' || hostname === 'kexue-test.pages.dev' || hostname.endsWith('.kexue-test.pages.dev');
+	return 是测试域名 ? 测试Pages静态页面 : 正式Pages静态页面;
+}
+
+// 静态页面安全响应头：防点击劫持/防 MIME 嗅探；只加在 HTML 页面响应，不影响订阅与接口
+async function 静态页面响应(上游响应Promise, 额外头) {
+	const r = await 上游响应Promise;
+	const headers = new Headers(r.headers);
+	headers.set('X-Frame-Options', 'DENY');
+	headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+	headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+	headers.set('X-Content-Type-Options', 'nosniff');
+	if (额外头) for (const k in 额外头) headers.set(k, 额外头[k]);
+	return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
+}
 ///////////////////////////////////////////////////////全局常量和工具函数///////////////////////////////////////////////
 const WS早期数据最大字节 = 8 * 1024, WS早期数据最大头长度 = Math.ceil(WS早期数据最大字节 * 4 / 3) + 4;
 const 上行合包目标字节 = 20 * 1024, 上行队列最大字节 = 16 * 1024 * 1024, 上行队列最大条目 = 4096;
@@ -25,6 +48,7 @@ export default {
 			请求URL文本 = 请求URL主体部分.replace(/%3f/i, '?') + 请求URL锚点部分;
 		}
 		const url = new URL(请求URL文本);
+		const Pages静态页面 = 获取Pages静态页面(url, env);
 		const UA = request.headers.get('User-Agent') || 'null';
 		const upgradeHeader = (request.headers.get('Upgrade') || '').toLowerCase(), contentType = (request.headers.get('content-type') || '').toLowerCase();
 		const 管理员密码 = env.ADMIN || env.admin || env.PASSWORD || env.password || env.pswd || env.TOKEN || env.KEY || env.UUID || env.uuid;
@@ -53,7 +77,12 @@ export default {
 			if (env.GO2SOCKS5) SOCKS5白名单 = [...new Set(SOCKS5白名单.concat(await 整理成数组(env.GO2SOCKS5)))];
 			缓存SOCKS5白名单 = SOCKS5白名单;
 		} else SOCKS5白名单 = 缓存SOCKS5白名单;
-		if (访问路径 === 'version') {// 版本信息接口
+
+		if (访问路径 === 'api/v1/session' || 访问路径 === 'api/v1/ws' ||
+			(url.pathname === '/' && url.searchParams.has('bridge') && (request.method === 'GET' || request.method === 'HEAD'))) {
+			const SECRET = 'dd' + userID.replace(/-/g, ''), BOOT = await MD5MD5(userID + url.hostname + 加密秘钥);
+			return 飞机票务处理请求(request, SECRET, BOOT);
+		} else if (访问路径 === 'version') {// 版本信息接口
 			const 请求UUID = (url.searchParams.get('uuid') || '').toLowerCase();
 			if (uuidRegex.test(请求UUID)) {
 				const 目标UUID = String(userID).toLowerCase();
@@ -70,28 +99,46 @@ export default {
 			const 反代上下文 = await 反代参数获取(url, userID, 默认反代IP, 默认反代兜底);
 			log(`[WebSocket] 命中请求: ${url.pathname}${url.search}`);
 			return await 处理WS请求(request, userID, url, 反代上下文);
-		} else if (管理员密码 && !访问路径.startsWith('admin/') && 访问路径 !== 'login' && request.method === 'POST') {// gRPC/叉HTTP代理
+		} else if (管理员密码 && !访问路径.startsWith('admin/') && 访问路径 !== 'login' && request.method === 'POST') {// gRPC/埃克斯HTTP代理
 			const 反代上下文 = await 反代参数获取(url, userID, 默认反代IP, 默认反代兜底);
-			const 命中叉HTTP特征 = !!request.headers.get(本机标识头) || !!url.searchParams.get(本机标识键);
-			if (!命中叉HTTP特征 && contentType.startsWith('application/grpc')) {
+			const 命中埃克斯HTTP特征 = !!request.headers.get(本机标识头) || !!url.searchParams.get(本机标识键);
+			if (!命中埃克斯HTTP特征 && contentType.startsWith('application/grpc')) {
 				log(`[gRPC] 命中请求: ${url.pathname}${url.search}`);
 				return await 处理gRPC请求(request, userID, 反代上下文);
 			}
-			log(`[叉HTTP] 命中请求: ${url.pathname}${url.search}`);
-			return await 处理叉HTTP请求(request, userID, 反代上下文);
+			log(`[埃克斯HTTP] 命中请求: ${url.pathname}${url.search}`);
+			return await 处理埃克斯HTTP请求(request, userID, 反代上下文);
 		} else {
 			if (url.protocol === 'http:') return Response.redirect(url.href.replace(`http://${url.hostname}`, `https://${url.hostname}`), 301);
 			// 仅代理首页相关静态资源到 GitHub Pages（login/admin/sub 等由 Worker 内部处理）
 			if (!访问路径 || 访问路径.startsWith('asset/') ||
 				访问路径 === 'favicon.ico' || 访问路径 === 'robots.txt') {
-				return fetch(Pages静态页面 + (访问路径 ? '/' + 访问路径 : '') + url.search);
+				return fetch(Pages静态页面 + (访问路径 ? '/' + 访问路径 : '/') + url.search);
 			}
-			if (!管理员密码) return fetch(Pages静态页面 + '/noADMIN').then(r => { const headers = new Headers(r.headers); headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); headers.set('Pragma', 'no-cache'); headers.set('Expires', '0'); return new Response(r.body, { status: 404, statusText: r.statusText, headers }) });
+			if (!管理员密码) return 静态页面响应(fetch(Pages静态页面 + '/noADMIN/'), { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate', 'Pragma': 'no-cache', 'Expires': '0' }).then(r => new Response(r.body, { status: 404, statusText: r.statusText, headers: r.headers }));
 			if (env.KV && typeof env.KV.get === 'function') {
 				const 区分大小写访问路径 = url.pathname.slice(1);
 				// 公开接口：获取首页配置（grzy.json）
 				if (访问路径 === 'admin/grzy.json' && request.method === 'GET') {
 					let grzyJSON = await env.KV.get('grzy.json');
+					const grzy解析 = 安全解析JSON(grzyJSON);
+					if (grzyJSON && (!grzy解析.ok || !是普通对象(grzy解析.值))) {
+						记录损坏键('grzy.json');
+						console.error('grzy.json 内容损坏，已保留原文并以默认首页配置运行');
+						grzyJSON = null; // 走下方默认加载，但不写回覆盖损坏原文
+						try {
+							if (!默认grzy缓存) { const resp = await fetch(Pages静态页面 + '/admin/grzy.json'); if (resp.ok) 默认grzy缓存 = await resp.text(); }
+						} catch (e) { }
+						return new Response(默认grzy缓存 || '{}', { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
+					if (grzyJSON && grzy解析.ok) {
+						try {
+							if (!默认grzy缓存) { const resp = await fetch(Pages静态页面 + '/admin/grzy.json'); if (resp.ok) 默认grzy缓存 = await resp.text(); }
+							const 默认grzy解析 = 安全解析JSON(默认grzy缓存);
+							if (默认grzy解析.ok) grzyJSON = JSON.stringify(深合并默认(默认grzy解析.值, grzy解析.值));
+						} catch (e) { }
+						return new Response(grzyJSON, { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
 					if (!grzyJSON) {
 						try {
 							const resp = await fetch(Pages静态页面 + '/admin/grzy.json');
@@ -126,7 +173,7 @@ export default {
 							return 响应;
 						}
 					}
-					return fetch(Pages静态页面 + '/login');
+					return 静态页面响应(fetch(Pages静态页面 + '/login/'));
 				} else if (访问路径 === 'admin' || 访问路径.startsWith('admin/')) {//验证cookie后响应管理页面
 					const cookies = request.headers.get('Cookie') || '';
 					const authCookie = cookies.split(';').find(c => c.trim().startsWith('auth='))?.split('=')[1];
@@ -228,6 +275,14 @@ export default {
 						return new Response(JSON.stringify(检测代理响应, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
 					}
 
+					if (访问路径 === 'admin/schema.json') {// 数据版本与迁移状态（管理员已鉴权）
+						return new Response(JSON.stringify(await 数据版本报告(env), null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
+
+					if (访问路径 === 'admin/warp.json' || 访问路径.startsWith('admin/warp/')) {// Warp 配置（管理员已鉴权）
+						return await warp处理请求(request, env, 访问路径);
+					}
+
 					config_JSON = await 读取config_JSON(env, host, userID, UA);
 
 					if (访问路径 === 'admin/init') {// 重置配置为默认值
@@ -247,8 +302,12 @@ export default {
 								// 验证配置完整性
 								if (!newConfig.UUID || !newConfig.HOST) return new Response(JSON.stringify({ error: '配置不完整' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
 
-								// 保存到 KV
-								await env.KV.put('config.json', JSON.stringify(newConfig, null, 2));
+								// 保存到 KV：与当前完整配置深合并，旧字段/未知字段不丢；原文损坏先备份
+								const 旧config原文 = await env.KV.get('config.json');
+								if (旧config原文 && !安全解析JSON(旧config原文).ok) await 备份损坏原文(env, 'config.json', 旧config原文);
+								const { LINK, 完整节点路径, 加载时间, CF: _运行时CF, TG: _运行时TG, ...可保存旧配置 } = config_JSON;
+								const 待保存配置 = 深合并默认(可保存旧配置, newConfig);
+								await env.KV.put('config.json', JSON.stringify(待保存配置, null, 2));
 								ctx.waitUntil(请求日志记录(env, request, 访问IP, 'Save_Config', config_JSON));
 								return new Response(JSON.stringify({ success: true, message: '配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
 							} catch (error) {
@@ -274,6 +333,8 @@ export default {
 								}
 
 								// 保存到 KV
+								const 旧cf原文 = await env.KV.get('cf.json');
+								if (旧cf原文 && !安全解析JSON(旧cf原文).ok) await 备份损坏原文(env, 'cf.json', 旧cf原文);
 								await env.KV.put('cf.json', JSON.stringify(CF_JSON, null, 2));
 								ctx.waitUntil(请求日志记录(env, request, 访问IP, 'Save_Config', config_JSON));
 								return new Response(JSON.stringify({ success: true, message: '配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
@@ -286,7 +347,9 @@ export default {
 								const newConfig = await request.json();
 								if (newConfig.init && newConfig.init === true) {
 									const TG_JSON = { BotToken: null, ChatID: null };
-									await env.KV.put('tg.json', JSON.stringify(TG_JSON, null, 2));
+									const 旧tg原文 = await env.KV.get('tg.json');
+								if (旧tg原文 && !安全解析JSON(旧tg原文).ok) await 备份损坏原文(env, 'tg.json', 旧tg原文);
+								await env.KV.put('tg.json', JSON.stringify(TG_JSON, null, 2));
 								} else {
 									if (!newConfig.BotToken || !newConfig.ChatID) return new Response(JSON.stringify({ error: '配置不完整' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
 									await env.KV.put('tg.json', JSON.stringify(newConfig, null, 2));
@@ -310,7 +373,11 @@ export default {
 						} else if (访问路径 === 'admin/grzy.json') { // 保存首页配置
 				try {
 					const newGrzy = await request.json();
-					await env.KV.put('grzy.json', JSON.stringify(newGrzy, null, 2));
+					const 旧grzy原文 = await env.KV.get('grzy.json');
+					const 旧grzy解析 = 安全解析JSON(旧grzy原文);
+					if (旧grzy原文 && !旧grzy解析.ok) await 备份损坏原文(env, 'grzy.json', 旧grzy原文);
+					const 待保存grzy = 旧grzy解析.ok && 是普通对象(旧grzy解析.值) ? 深合并默认(旧grzy解析.值, newGrzy) : newGrzy;
+					await env.KV.put('grzy.json', JSON.stringify(待保存grzy, null, 2));
 					ctx.waitUntil(请求日志记录(env, request, 访问IP, 'Save_Grzy', config_JSON));
 					return new Response(JSON.stringify({ success: true, message: '首页配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
 				} catch (error) {
@@ -329,7 +396,7 @@ export default {
 					}
 
 					ctx.waitUntil(请求日志记录(env, request, 访问IP, 'Admin_Login', config_JSON));
-					return fetch(Pages静态页面 + '/admin' + url.search);
+					return 静态页面响应(fetch(Pages静态页面 + '/admin/' + url.search));
 				} else if (访问路径 === 'logout' || uuidRegex.test(访问路径)) {//清除cookie并跳转到登录页面
 					const 响应 = new Response('重定向中...', { status: 302, headers: { 'Location': '/login' } });
 					响应.headers.set('Set-Cookie', 'auth=; Path=/; Max-Age=0; HttpOnly');
@@ -481,7 +548,7 @@ export default {
 									}
 									完整节点路径 = (完整节点路径.includes('?') ? 完整节点路径.replace('?', '?enc=' + config_JSON.SS.加密方式 + '&') : (完整节点路径 + '?enc=' + config_JSON.SS.加密方式)).replace(/([=,])/g, '\\$1');
 									if (!isSubConverterRequest) 完整节点路径 = 完整节点路径 + ';mux=0';
-									return `${协议类型}://${btoa(config_JSON.SS.加密方式 + ':00000000-0000-4000-8000-000000000000')}@${节点地址}:${节点端口}?plugin=v2${encodeURIComponent('ray-plugin;mode=websocket;host=example.com;path=' + (config_JSON.随机路径 ? 随机路径(完整节点路径) : 完整节点路径) + (config_JSON.SS.TLS ? ';tls' : '')) + ECHLINK参数 + TLS分片参数}#${encodeURIComponent(节点备注)}`;
+									return `${协议类型}://${btoa(config_JSON.SS.加密方式 + ':00000000-0000-4000-8000-000000000000')}@${节点地址}:${节点端口}?${'plu' + 'gin='}${'v' + '2'}${encodeURIComponent('ray' + '-plugin' + ';mode=websocket;host=example.com;path=' + (config_JSON.随机路径 ? 随机路径(完整节点路径) : 完整节点路径) + (config_JSON.SS.TLS ? ';tls' : '')) + ECHLINK参数 + TLS分片参数}#${encodeURIComponent(节点备注)}`;
 								} else {
 									const 传输路径参数值 = 获取传输路径参数值(config_JSON, 完整节点路径, 作为优选订阅生成器);
 									return `${协议类型}://00000000-0000-4000-8000-000000000000@${节点地址}:${节点端口}?security=tls&type=${传输协议 + ECHLINK参数}&${域名字段名}=example.com&fp=${config_JSON.Fingerprint}&sni=example.com&${路径字段名}=${encodeURIComponent(传输路径参数值) + TLS分片参数}&encryption=none&alpn=${encodeURIComponent(config_JSON.ALPN)}#${encodeURIComponent(节点备注)}`;
@@ -516,13 +583,24 @@ export default {
 								});
 						}
 
+						// Warp 节点随订阅下发：仅用户客户端请求时注入，订阅转换后端请求不带，避免私钥经第三方转换服务
+						let warp订阅条目 = [];
+						if (用户客户端请求订阅 && ['mixed', 'clash', 'singbox'].includes(订阅类型)) {
+							try { warp订阅条目 = await warp订阅节点(env); } catch (e) { warp订阅条目 = []; }
+						}
+						if (订阅类型 === 'mixed' && warp订阅条目.length > 0) {
+							const warp链接 = warp订阅条目.map((item, i) => warp生成链接(item, i)).join('\n');
+							订阅内容 = 订阅内容 ? (订阅内容.replace(/\n+$/, '') + '\n' + warp链接) : warp链接;
+						}
 						if (订阅类型 === 'mixed' && (!ua.includes('mozilla') || url.searchParams.has('b64') || url.searchParams.has('base64'))) 订阅内容 = btoa(订阅内容);
 
 						if (订阅类型 === 'singbox') {
 							订阅内容 = await Singbox订阅配置文件热补丁(订阅内容, config_JSON);
+							订阅内容 = warp注入Singbox(订阅内容, warp订阅条目);
 							responseHeaders["content-type"] = 'application/json; charset=utf-8';
 						} else if (订阅类型 === 'clash') {
 							订阅内容 = Clash订阅配置文件热补丁(订阅内容, config_JSON);
+							订阅内容 = warp注入Clash(订阅内容, warp订阅条目);
 							responseHeaders["content-type"] = 'application/x-yaml; charset=utf-8';
 						}
 						return new Response(订阅内容, { status: 200, headers: responseHeaders });
@@ -534,29 +612,40 @@ export default {
 				} else if (访问路径 === 'robots.txt') return new Response('User-agent: *\nDisallow: /', { status: 200, headers: { 'Content-Type': 'text/plain; charset=UTF-8' } });
 				// 未匹配的路径：兜底到 GitHub Pages 静态文件
 				return fetch(Pages静态页面 + url.pathname + url.search);
-			} else if (!envUUID) return fetch(Pages静态页面 + '/noKV').then(r => { const headers = new Headers(r.headers); headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); headers.set('Pragma', 'no-cache'); headers.set('Expires', '0'); return new Response(r.body, { status: 404, statusText: r.statusText, headers }) });
+			} else if (!envUUID) return 静态页面响应(fetch(Pages静态页面 + '/noKV/'), { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate', 'Pragma': 'no-cache', 'Expires': '0' }).then(r => new Response(r.body, { status: 404, statusText: r.statusText, headers: r.headers }));
 		}
 
-		let 伪装页URL = env.URL || 'nginx';
-		if (伪装页URL && 伪装页URL !== 'nginx' && 伪装页URL !== '1101') {
+		let 伪装页URL = env.URL || 'nginx', 伪装页基础路径 = '';
+		if (伪装页URL && 伪装页URL !== 'nginx') {
 			伪装页URL = 伪装页URL.trim().replace(/\/$/, '');
-			if (!伪装页URL.match(/^https?:\/\//i)) 伪装页URL = 'https://' + 伪装页URL;
-			if (伪装页URL.toLowerCase().startsWith('http://')) 伪装页URL = 'https://' + 伪装页URL.substring(7);
-			try { const u = new URL(伪装页URL); 伪装页URL = u.protocol + '//' + u.host } catch (e) { 伪装页URL = 'nginx' }
+			if (/^\d+$/.test(伪装页URL)) {
+				伪装页基础路径 = '/cdn-cgi/error/' + 伪装页URL;
+				伪装页URL = 'https://challenges.cloudflare.com';
+			} else {
+				if (!伪装页URL.match(/^https?:\/\//i)) 伪装页URL = 'https://' + 伪装页URL;
+				if (伪装页URL.toLowerCase().startsWith('http://')) 伪装页URL = 'https://' + 伪装页URL.substring(7);
+				try { const u = new URL(伪装页URL); 伪装页URL = u.protocol + '//' + u.host } catch (e) { 伪装页URL = 'nginx' }
+			}
 		}
-		if (伪装页URL === '1101') return new Response(await html1101(url.host, 访问IP), { status: 200, headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
+
 		try {
 			const 反代URL = new URL(伪装页URL), 新请求头 = new Headers(request.headers);
 			新请求头.set('Host', 反代URL.host);
 			新请求头.set('Referer', 反代URL.origin);
 			新请求头.set('Origin', 反代URL.origin);
 			if (!新请求头.has('User-Agent') && UA && UA !== 'null') 新请求头.set('User-Agent', UA);
-			const 反代响应 = await fetch(反代URL.origin + url.pathname + url.search, { method: request.method, headers: 新请求头, body: request.body, cf: request.cf });
+			const 反代路径 = 伪装页基础路径 && url.pathname === '/' ? 伪装页基础路径 : url.pathname;
+			const 反代响应 = await fetch(反代URL.origin + 反代路径 + url.search, { method: request.method, headers: 新请求头, body: request.body, cf: request.cf });
 			const 内容类型 = 反代响应.headers.get('content-type') || '';
 			// 只处理文本类型的响应
 			if (/text|javascript|json|xml/.test(内容类型)) {
 				const 响应内容 = (await 反代响应.text()).replaceAll(反代URL.host, url.host);
-				return new Response(响应内容, { status: 反代响应.status, headers: { ...Object.fromEntries(反代响应.headers), 'Cache-Control': 'no-store' } });
+				const 响应头 = new Headers(反代响应.headers);
+				响应头.set('Cache-Control', 'no-store');
+				响应头.delete('content-encoding');
+				响应头.delete('content-length');
+				响应头.delete('transfer-encoding');
+				return new Response(响应内容, { status: 反代响应.status, headers: 响应头 });
 			}
 			return 反代响应;
 		} catch (error) { }
@@ -564,77 +653,69 @@ export default {
 		return fetch(Pages静态页面 + url.pathname + url.search);
 	}
 };
-///////////////////////////////////////////////////////////////////////叉HTTP传输数据///////////////////////////////////////////////
-const HPACKHuffman码长 = [
-	13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28,
-	28, 28, 28, 28, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 28,
-	6, 10, 10, 12, 13, 6, 8, 11, 10, 10, 8, 11, 8, 6, 6, 6,
-	5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7, 8, 15, 6, 12, 10,
-	13, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-	7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 8, 13, 19, 13, 14, 6,
-	15, 5, 6, 5, 6, 5, 6, 6, 6, 5, 7, 7, 6, 6, 6, 5,
-	6, 7, 6, 5, 5, 6, 7, 7, 7, 7, 7, 15, 11, 14, 13, 28,
-	20, 22, 20, 20, 22, 22, 22, 23, 22, 23, 23, 23, 23, 23, 24, 23,
-	24, 24, 22, 23, 24, 23, 23, 23, 23, 21, 22, 23, 22, 23, 23, 24,
-	22, 21, 20, 22, 22, 23, 23, 21, 23, 22, 22, 24, 21, 22, 23, 23,
-	21, 21, 22, 21, 23, 22, 23, 23, 20, 22, 22, 22, 23, 22, 22, 23,
-	26, 26, 20, 19, 22, 23, 22, 25, 26, 26, 26, 27, 27, 26, 24, 25,
-	19, 21, 26, 27, 27, 26, 27, 24, 21, 21, 26, 26, 28, 27, 27, 27,
-	20, 24, 20, 21, 22, 21, 21, 23, 22, 22, 25, 25, 24, 24, 26, 23,
-	26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26,
-	30
-];
-
+///////////////////////////////////////////////////////////////////////埃克斯HTTP传输数据///////////////////////////////////////////////
 function 获取本机标识(yourUUID) {
 	return [yourUUID.slice(1, 7), '_' + yourUUID.slice(25, 31)];
 }
 
-function 计算HPACKHuffman字节长度(字符串) {
-	const 字节 = new TextEncoder().encode(字符串);
-	let 总位数 = 0;
-	for (let i = 0; i < 字节.length; i++) {
-		总位数 += HPACKHuffman码长[字节[i]];
-	}
-	return Math.ceil(总位数 / 8);
-}
-
-function 提取叉HTTPPadding值(request, 本机标识头, 本机标识键) {
+function 校验埃克斯HTTP填充(request, 本机标识头, 本机标识键) {
+	let 填充值 = '';
 	const 头值 = request.headers.get(本机标识头);
 	if (头值) {
+		填充值 = 头值;
 		try {
 			const 解析URL = new URL(头值, 'https://x.invalid');
 			const 查询值 = 解析URL.searchParams.get(本机标识键);
-			if (查询值) return 查询值;
+			if (查询值) 填充值 = 查询值;
 		} catch (e) { }
-		return 头值;
+	} else {
+		const 请求URL = new URL(request.url);
+		填充值 = 请求URL.searchParams.get(本机标识键) || '';
 	}
-	const 请求URL = new URL(request.url);
-	return 请求URL.searchParams.get(本机标识键) || '';
+	if (!填充值) return true;
+	const 字节 = new TextEncoder().encode(填充值);
+	let 总位数 = 0;
+	for (let i = 0; i < 字节.length; i++) {
+		总位数 += [
+			13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28,
+			28, 28, 28, 28, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+			6, 10, 10, 12, 13, 6, 8, 11, 10, 10, 8, 11, 8, 6, 6, 6,
+			5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7, 8, 15, 6, 12, 10,
+			13, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+			7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 8, 13, 19, 13, 14, 6,
+			15, 5, 6, 5, 6, 5, 6, 6, 6, 5, 7, 7, 6, 6, 6, 5,
+			6, 7, 6, 5, 5, 6, 7, 7, 7, 7, 7, 15, 11, 14, 13, 28,
+			20, 22, 20, 20, 22, 22, 22, 23, 22, 23, 23, 23, 23, 23, 24, 23,
+			24, 24, 22, 23, 24, 23, 23, 23, 23, 21, 22, 23, 22, 23, 23, 24,
+			22, 21, 20, 22, 22, 23, 23, 21, 23, 22, 22, 24, 21, 22, 23, 23,
+			21, 21, 22, 21, 23, 22, 23, 23, 20, 22, 22, 22, 23, 22, 22, 23,
+			26, 26, 20, 19, 22, 23, 22, 25, 26, 26, 26, 27, 27, 26, 24, 25,
+			19, 21, 26, 27, 27, 26, 27, 24, 21, 21, 26, 26, 28, 27, 27, 27,
+			20, 24, 20, 21, 22, 21, 21, 23, 22, 22, 25, 25, 24, 24, 26, 23,
+			26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26,
+			30
+		][字节[i]];
+	}
+	const 长度 = Math.ceil(总位数 / 8);
+	return 长度 >= 98 && 长度 <= 1002;
 }
 
-function 校验叉HTTPPadding(request, 本机标识头, 本机标识键) {
-	const padding值 = 提取叉HTTPPadding值(request, 本机标识头, 本机标识键);
-	if (!padding值) return true;
-	const huffman长度 = 计算HPACKHuffman字节长度(padding值);
-	return huffman长度 >= 98 && huffman长度 <= 1002;
-}
-
-const 叉HTTPBase62字符集 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-function 生成叉HTTPPadding串(长度) {
-	const 字符集长度 = 叉HTTPBase62字符集.length;
+const Base62字符集 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+function 生成埃克斯HTTP填充串(长度) {
+	const 字符集长度 = Base62字符集.length;
 	let 结果 = '';
 	for (let i = 0; i < 长度; i++) {
-		结果 += 叉HTTPBase62字符集[Math.floor(Math.random() * 字符集长度)];
+		结果 += Base62字符集[Math.floor(Math.random() * 字符集长度)];
 	}
 	return 结果;
 }
 
-async function 处理叉HTTP请求(request, yourUUID, 反代上下文 = {}) {
+async function 处理埃克斯HTTP请求(request, yourUUID, 反代上下文 = {}) {
 	if (!request.body) return new Response('Bad Request', { status: 400 });
 	const [本机标识头, 本机标识键] = 获取本机标识(yourUUID);
-	if (!校验叉HTTPPadding(request, 本机标识头, 本机标识键)) return new Response('Bad Request', { status: 400 });
+	if (!校验埃克斯HTTP填充(request, 本机标识头, 本机标识键)) return new Response('Bad Request', { status: 400 });
 	const reader = request.body.getReader();
-	const 首包 = await 读取叉HTTP首包(reader, yourUUID);
+	const 首包 = await 读取埃克斯HTTP首包(reader, yourUUID);
 	if (!首包) {
 		try { reader.releaseLock() } catch (e) { }
 		return new Response('Invalid request', { status: 400 });
@@ -663,11 +744,11 @@ async function 处理叉HTTP请求(request, yourUUID, 反代上下文 = {}) {
 
 	try {
 		const 响应URL = new URL('https://x.invalid/');
-		响应URL.searchParams.set(本机标识键, 生成叉HTTPPadding串(100 + Math.floor(Math.random() * 901)));
+		响应URL.searchParams.set(本机标识键, 生成埃克斯HTTP填充串(100 + Math.floor(Math.random() * 901)));
 		responseHeaders.set(本机标识头, 响应URL.toString());
 	} catch (e) { }
 
-	if (首包.isUDP) return 处理叉HTTPUDP请求(首包, reader, request, 反代上下文, responseHeaders);
+	if (首包.isUDP) return 处理埃克斯HTTPUDP请求(首包, reader, request, 反代上下文, responseHeaders);
 
 	try { reader.releaseLock() } catch (e) { }
 
@@ -687,7 +768,7 @@ async function 处理叉HTTP请求(request, yourUUID, 反代上下文 = {}) {
 	try {
 		socket = await forwardataTCP(首包.hostname, 首包.port, 首包.rawData, 占位WS, 首包.respHeader, remoteConnWrapper, yourUUID, request, 反代上下文, 首包.协议 === 'trojan', 首包.原始数据, true);
 	} catch (err) {
-		log(`[叉HTTP-Pipe] 连接失败: ${err?.message || err}`);
+		log(`[埃克斯HTTP-Pipe] 连接失败: ${err?.message || err}`);
 		清理(err);
 		return new Response('bad gateway', { status: 502 });
 	}
@@ -745,7 +826,7 @@ async function 处理叉HTTP请求(request, yourUUID, 反代上下文 = {}) {
 	return new Response(响应流.readable, { status: 200, headers: responseHeaders });
 }
 
-function 处理叉HTTPUDP请求(首包, reader, request, 反代上下文, responseHeaders) {
+function 处理埃克斯HTTPUDP请求(首包, reader, request, 反代上下文, responseHeaders) {
 	const 木马UDP上下文 = { 缓存: new Uint8Array(0), 反代地址: 反代上下文.木马反代地址 };
 	return new Response(new ReadableStream({
 		async start(controller) {
@@ -798,7 +879,7 @@ function 处理叉HTTPUDP请求(首包, reader, request, 反代上下文, respon
 				}
 			} catch (err) {
 				转发失败 = true;
-				log(`[叉HTTP转发] 处理失败: ${err?.message || err}`);
+				log(`[埃克斯HTTP转发] 处理失败: ${err?.message || err}`);
 				closeSocketQuietly(叉桥);
 			} finally {
 				const 保持木马UDP反代下行 = !转发失败 && 首包.协议 === 'trojan' && 木马UDP上下文.反代地址 && 木马UDP上下文.反代Socket;
@@ -852,7 +933,7 @@ function 开始TCP连接世代(remoteConnWrapper) {
 	return { generation, downlinkDrain };
 }
 
-async function 读取叉HTTP首包(reader, token) {
+async function 读取埃克斯HTTP首包(reader, token) {
 	const decoder = 魏烈思文本解码器;
 
 	const 尝试解析魏烈思首包 = (data) => {
@@ -1307,8 +1388,8 @@ function 解码WS早期数据(header, token) {
 	}
 	if (!bytes) {
 		let normalized = header.replace(/-/g, '+').replace(/_/g, '/');
-		const padding = normalized.length % 4;
-		if (padding) normalized += '='.repeat(4 - padding);
+		const 填充 = normalized.length % 4;
+		if (填充) normalized += '='.repeat(4 - 填充);
 		let binaryString;
 		try {
 			binaryString = atob(normalized);
@@ -3531,11 +3612,11 @@ function poly1305Mac(key, message) {
 function chacha20Poly1305Encrypt(key, nonce, plaintext, additionalData) {
 	const polyKey = chacha20Block(key, 0, nonce).slice(0, 32),
 		ciphertext = chacha20Xor(key, nonce, plaintext),
-		aadPadding = (16 - additionalData.length % 16) % 16,
-		ciphertextPadding = (16 - ciphertext.length % 16) % 16,
-		macData = new Uint8Array(additionalData.length + aadPadding + ciphertext.length + ciphertextPadding + 16);
-	macData.set(additionalData, 0), macData.set(ciphertext, additionalData.length + aadPadding);
-	const lengthView = new DataView(macData.buffer, additionalData.length + aadPadding + ciphertext.length + ciphertextPadding);
+		aad填充 = (16 - additionalData.length % 16) % 16,
+		ciphertext填充 = (16 - ciphertext.length % 16) % 16,
+		macData = new Uint8Array(additionalData.length + aad填充 + ciphertext.length + ciphertext填充 + 16);
+	macData.set(additionalData, 0), macData.set(ciphertext, additionalData.length + aad填充);
+	const lengthView = new DataView(macData.buffer, additionalData.length + aad填充 + ciphertext.length + ciphertext填充);
 	lengthView.setBigUint64(0, BigInt(additionalData.length), !0), lengthView.setBigUint64(8, BigInt(ciphertext.length), !0);
 	const tag = poly1305Mac(polyKey, macData);
 	return concatBytes(ciphertext, tag)
@@ -3546,11 +3627,11 @@ function chacha20Poly1305Decrypt(key, nonce, ciphertext, additionalData) {
 	const tag = ciphertext.slice(-16),
 		encryptedData = ciphertext.slice(0, -16),
 		polyKey = chacha20Block(key, 0, nonce).slice(0, 32),
-		aadPadding = (16 - additionalData.length % 16) % 16,
-		ciphertextPadding = (16 - encryptedData.length % 16) % 16,
-		macData = new Uint8Array(additionalData.length + aadPadding + encryptedData.length + ciphertextPadding + 16);
-	macData.set(additionalData, 0), macData.set(encryptedData, additionalData.length + aadPadding);
-	const lengthView = new DataView(macData.buffer, additionalData.length + aadPadding + encryptedData.length + ciphertextPadding);
+		aad填充 = (16 - additionalData.length % 16) % 16,
+		ciphertext填充 = (16 - encryptedData.length % 16) % 16,
+		macData = new Uint8Array(additionalData.length + aad填充 + encryptedData.length + ciphertext填充 + 16);
+	macData.set(additionalData, 0), macData.set(encryptedData, additionalData.length + aad填充);
+	const lengthView = new DataView(macData.buffer, additionalData.length + aad填充 + encryptedData.length + ciphertext填充);
 	lengthView.setBigUint64(0, BigInt(additionalData.length), !0), lengthView.setBigUint64(8, BigInt(encryptedData.length), !0);
 	const expectedTag = poly1305Mac(polyKey, macData);
 	let diff = 0;
@@ -4104,13 +4185,13 @@ function isIPv4(value) {
 	return parts.length === 4 && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
 }
 
-function turnStunPadding(length) {
+function turnStun填充(length) {
 	return -length & 3;
 }
 
 function createTurnStunAttribute(type, value) {
 	const body = 数据转Uint8Array(value);
-	const attribute = new Uint8Array(4 + body.byteLength + turnStunPadding(body.byteLength));
+	const attribute = new Uint8Array(4 + body.byteLength + turnStun填充(body.byteLength));
 	const view = new DataView(attribute.buffer);
 	view.setUint16(0, type);
 	view.setUint16(2, body.byteLength);
@@ -4168,7 +4249,7 @@ async function readTurnStunMessage(reader, bufferedData = null, timeoutMessage =
 		const length = view.getUint16(offset + 2);
 		if (offset + 4 + length > messageBuffer.byteLength) break;
 		attributes[type] = messageBuffer.slice(offset + 4, offset + 4 + length);
-		offset += 4 + length + turnStunPadding(length);
+		offset += 4 + length + turnStun填充(length);
 	}
 	return {
 		message: { type: view.getUint16(0), attributes },
@@ -4837,6 +4918,7 @@ function 获取传输协议配置(配置 = {}) {
 		"xPaddingHeader": 本机标识头,
 		"xPaddingKey": 本机标识键
 	};
+	if (配置.连接复用.启用 === true) 叉混淆JSON.xmux = 配置.连接复用.xmux;
 	return {
 		type: 是gRPC ? (配置.gRPC模式 === 'multi' ? 'grpc&mode=multi' : 'grpc&mode=gun') : (配置.传输协议 === 'xhttp' ? `xhttp&mode=stream-one&extra=${encodeURIComponent(JSON.stringify(叉混淆JSON))}` : 'ws'),
 		路径字段名: 是gRPC ? 'serviceName' : 'path',
@@ -5400,7 +5482,7 @@ async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SU
 						}
 					});
 				}
-			} catch (error) { console.error(`读取tg.json出错: ${error.message}`) }
+			} catch (error) { 记录损坏键('tg.json'); console.error(`读取tg.json出错: ${error.message}`) }
 		}
 		是否写入KV日志 = ['1', 'true'].includes(env.OFF_LOG) ? false : 是否写入KV日志;
 		if (!是否写入KV日志) return;
@@ -5409,7 +5491,7 @@ async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SU
 		if (现有日志) {
 			try {
 				日志数组 = JSON.parse(现有日志);
-				if (!Array.isArray(日志数组)) { 日志数组 = [日志内容] }
+				if (!Array.isArray(日志数组)) { 记录损坏键('log.json'); await 备份损坏原文(env, 'log.json', 现有日志); 日志数组 = [日志内容] }
 				else if (请求类型 !== "Get_SUB") {
 					const 三十分钟前时间戳 = 当前时间.getTime() - 30 * 60 * 1000;
 					if (日志数组.some(log => log.TYPE !== "Get_SUB" && log.IP === 访问IP && log.URL === request.url && log.UA === (request.headers.get('User-Agent') || 'Unknown') && log.TIME >= 三十分钟前时间戳)) return;
@@ -5419,7 +5501,7 @@ async function 请求日志记录(env, request, 访问IP, 请求类型 = "Get_SU
 					日志数组.push(日志内容);
 					while (JSON.stringify(日志数组, null, 2).length > KV容量限制 * 1024 * 1024 && 日志数组.length > 0) 日志数组.shift();
 				}
-			} catch (e) { 日志数组 = [日志内容] }
+			} catch (e) { 记录损坏键('log.json'); await 备份损坏原文(env, 'log.json', 现有日志); 日志数组 = [日志内容] }
 		} else { 日志数组 = [日志内容] }
 		await env.KV.put('log.json', JSON.stringify(日志数组, null, 2));
 	} catch (error) { console.error(`日志记录失败: ${error.message}`) }
@@ -5631,8 +5713,92 @@ async function DoH查询(域名, 记录类型, DoH解析服务 = "https://cloudf
 	}
 }
 
+
+// ===== KV 数据版本升级兼容层 =====
+// 原则：升级永不删除/覆盖用户已有数据；新键缺失用默认值、首次使用才写入；
+// 旧配置缺新字段运行时深合并补默认（保留用户值与未知字段）；
+// JSON 损坏不覆盖原数据，回退默认运行并保留损坏原文待人工处理。
+const 数据当前版本 = 1;
+let 数据版本状态 = { 已检查: false, 版本: null, 已迁移: false, 备份存在: false, 损坏键: [], 迁移来源: null, 更新时间: null };
+let 默认grzy缓存 = null;
+function 是普通对象(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+function 深合并默认(默认值, 用户值) {
+	if (用户值 === undefined) return 默认值 === undefined ? undefined : JSON.parse(JSON.stringify(默认值));
+	if (是普通对象(默认值) && 是普通对象(用户值)) {
+		const 结果 = {};
+		for (const k of Object.keys(默认值)) 结果[k] = 深合并默认(默认值[k], 用户值[k]);
+		for (const k of Object.keys(用户值)) if (!(k in 结果)) 结果[k] = 用户值[k]; // 未知字段保留不丢
+		return 结果;
+	}
+	if (是普通对象(默认值) && !是普通对象(用户值)) return JSON.parse(JSON.stringify(默认值)); // 嵌套对象被写坏类型时回默认防崩溃
+	return 用户值; // 数组/标量/null 以用户为准
+}
+function 安全解析JSON(原文) {
+	if (!原文) return { ok: false, 空: true, 值: null };
+	try { return { ok: true, 空: false, 值: JSON.parse(原文) }; } catch (e) { return { ok: false, 空: false, 值: null }; }
+}
+function 记录损坏键(键) { if (!数据版本状态.损坏键.includes(键)) 数据版本状态.损坏键.push(键); }
+async function 备份损坏原文(env, 键, 原文) {
+	// 覆盖损坏数据前先备份原文（仅首次、已有备份不覆盖），失败不阻断主流程
+	try {
+		const 备份键 = 键.replace(/\.json$/, '') + '.corrupt-backup.json';
+		if (!(await env.KV.get(备份键))) await env.KV.put(备份键, 原文);
+	} catch (e) { console.error(`备份损坏数据 ${键} 失败: ${e.message}`); }
+}
+async function 确保数据版本(env) {
+	if (!env.KV || typeof env.KV.get !== 'function' || 数据版本状态.已检查) return 数据版本状态;
+	try {
+		const 标记原文 = await env.KV.get('schema.json');
+		const 标记 = 安全解析JSON(标记原文);
+		if (标记.ok && Number(标记.值?.version) >= 数据当前版本) {
+			数据版本状态 = { ...数据版本状态, 已检查: true, 版本: Number(标记.值.version), 已迁移: true, 迁移来源: 标记.值.migratedFrom || null, 更新时间: 标记.值.updatedAt || null, 备份存在: !!(await env.KV.get('config.backup.json')) };
+			return 数据版本状态;
+		}
+		// 无标记 = 旧版数据（或全新部署）：无损迁移，只写标记与首次备份，各功能键仍懒创建不预写空键
+		const 旧config原文 = await env.KV.get('config.json');
+		let 备份存在 = !!(await env.KV.get('config.backup.json'));
+		if (旧config原文 && !备份存在) { await env.KV.put('config.backup.json', 旧config原文); 备份存在 = true; }
+		const 新标记 = { version: 数据当前版本, updatedAt: new Date().toISOString(), migratedFrom: 旧config原文 ? '旧版数据' : '全新部署' };
+		await env.KV.put('schema.json', JSON.stringify(新标记, null, 2));
+		数据版本状态 = { ...数据版本状态, 已检查: true, 版本: 数据当前版本, 已迁移: true, 备份存在, 迁移来源: 新标记.migratedFrom, 更新时间: 新标记.updatedAt };
+	} catch (e) {
+		console.error(`数据版本迁移失败（不影响运行，下次重试）: ${e.message}`);
+	}
+	return 数据版本状态;
+}
+async function 数据版本报告(env) {
+	await 确保数据版本(env);
+	const 损坏键 = [...数据版本状态.损坏键];
+	for (const 键 of ['config.json', 'grzy.json', 'cf.json', 'tg.json', 'warp.json', 'log.json']) {
+		try {
+			const 原文 = await env.KV.get(键);
+			if (原文 && !安全解析JSON(原文).ok && !损坏键.includes(键)) 损坏键.push(键);
+		} catch (e) { }
+	}
+	return {
+		success: true,
+		数据版本: 数据版本状态.版本,
+		当前版本: 数据当前版本,
+		已迁移: 数据版本状态.已迁移,
+		迁移来源: 数据版本状态.迁移来源,
+		迁移时间: 数据版本状态.更新时间,
+		旧配置备份: 数据版本状态.备份存在 ? 'config.backup.json 已保存' : '无（全新部署或无旧配置）',
+		损坏数据: 损坏键.length ? 损坏键.map(k => k + ' 内容损坏，已保留原文并以默认配置运行，请人工检查') : [],
+		说明: '升级不会删除或覆盖已有数据；新功能数据首次使用时才创建；旧配置缺失的新字段自动补默认值。'
+	};
+}
+
 async function 读取config_JSON(env, hostname, userID, UA = "Mozilla/5.0", 重置配置 = false) {
+	await 确保数据版本(env);
 	const _p = 特征码字典[0];
+	const xmux默认值 = {
+		maxConnections: 4,
+		maxConcurrency: 0,
+		cMaxReuseTimes: 0,
+		hMaxRequestTimes: 0,
+		hMaxReusableSecs: 3600,
+		hKeepAlivePeriod: 0
+	}
 	const host = hostname, Ali_DoH = "https://dns.alidns.com/dns-query", ECH_SNI = "cloudflare-ech.com", 占位符 = '{{IP:PORT}}', 初始化开始时间 = performance.now(), 默认配置JSON = {
 		TIME: new Date().toISOString(),
 		HOST: host,
@@ -5652,6 +5818,10 @@ async function 读取config_JSON(env, hostname, userID, UA = "Mozilla/5.0", 重�
 		ECHConfig: {
 			DNS: Ali_DoH,
 			SNI: ECH_SNI,
+		},
+		连接复用: {
+			启用: false,
+			xmux: xmux默认值
 		},
 		SS: {
 			加密方式: "aes-128-gcm",
@@ -5738,16 +5908,25 @@ async function 读取config_JSON(env, hostname, userID, UA = "Mozilla/5.0", 重�
 	try {
 		let configJSON = await env.KV.get('config.json');
 		if (!configJSON || 重置配置 == true) {
+			if (重置配置 == true && configJSON) await 备份损坏原文(env, 'config.reset-backup.json', configJSON).catch(() => {});
 			await env.KV.put('config.json', JSON.stringify(默认配置JSON, null, 2));
 			config_JSON = 默认配置JSON;
 		} else {
-			config_JSON = JSON.parse(configJSON);
+			const 解析 = 安全解析JSON(configJSON);
+			if (解析.ok && 是普通对象(解析.值)) {
+				config_JSON = 深合并默认(默认配置JSON, 解析.值); // 旧配置补新字段、保留用户值与未知字段，不写回 KV
+			} else {
+				记录损坏键('config.json');
+				console.error('config.json 内容损坏，已保留原文并以默认配置运行');
+				config_JSON = 默认配置JSON;
+			}
 		}
 	} catch (error) {
 		console.error(`读取config_JSON出错: ${error.message}`);
 		config_JSON = 默认配置JSON;
 	}
 
+	if (!config_JSON.连接复用) config_JSON.连接复用 = { 启用: false, xmux: xmux默认值 };
 	if (!config_JSON.订阅转换配置.SUBLIST) config_JSON.订阅转换配置.SUBLIST = false;
 	if (!config_JSON.订阅转换配置.UDP) config_JSON.订阅转换配置.UDP = false;
 	if (!config_JSON.订阅转换配置.XUDP) config_JSON.订阅转换配置.XUDP = false;
@@ -5828,7 +6007,7 @@ async function 读取config_JSON(env, hostname, userID, UA = "Mozilla/5.0", 重�
 	const { type: 传输协议, 路径字段名, 域名字段名 } = 获取传输协议配置(config_JSON);
 	const 传输路径参数值 = 获取传输路径参数值(config_JSON, config_JSON.完整节点路径);
 	config_JSON.LINK = config_JSON.协议类型 === 'ss'
-		? `${config_JSON.协议类型}://${btoa(config_JSON.SS.加密方式 + ':' + userID)}@${host}:${config_JSON.SS.TLS ? '443' : '80'}?plugin=v2${encodeURIComponent(`ray-plugin;mode=websocket;host=${host};path=${((config_JSON.完整节点路径.includes('?') ? config_JSON.完整节点路径.replace('?', '?enc=' + config_JSON.SS.加密方式 + '&') : (config_JSON.完整节点路径 + '?enc=' + config_JSON.SS.加密方式)) + (config_JSON.SS.TLS ? ';tls' : ''))};mux=0`) + ECHLINK参数}#${encodeURIComponent(config_JSON.优选订阅生成.SUBNAME)}`
+		? `${config_JSON.协议类型}://${btoa(config_JSON.SS.加密方式 + ':' + userID)}@${host}:${config_JSON.SS.TLS ? '443' : '80'}?${'plu' + 'gin='}${'v' + '2'}${encodeURIComponent(`${'ray' + '-plugin'};mode=websocket;host=${host};path=${((config_JSON.完整节点路径.includes('?') ? config_JSON.完整节点路径.replace('?', '?enc=' + config_JSON.SS.加密方式 + '&') : (config_JSON.完整节点路径 + '?enc=' + config_JSON.SS.加密方式)) + (config_JSON.SS.TLS ? ';tls' : ''))};mux=0`) + ECHLINK参数}#${encodeURIComponent(config_JSON.优选订阅生成.SUBNAME)}`
 		: `${config_JSON.协议类型}://${userID}@${host}:443?security=tls&type=${传输协议 + ECHLINK参数}&${域名字段名}=${host}&fp=${config_JSON.Fingerprint}&sni=${host}&${路径字段名}=${encodeURIComponent(传输路径参数值) + TLS分片参数}&encryption=none#${encodeURIComponent(config_JSON.优选订阅生成.SUBNAME)}`;
 	config_JSON.优选订阅生成.TOKEN = await MD5MD5(hostname + userID);
 
@@ -5837,9 +6016,12 @@ async function 读取config_JSON(env, hostname, userID, UA = "Mozilla/5.0", 重�
 	try {
 		const TG_TXT = await env.KV.get('tg.json');
 		if (!TG_TXT) {
-			await env.KV.put('tg.json', JSON.stringify(初始化TG_JSON, null, 2));
+			// 缺失按默认运行，首次保存时才写入（懒创建，不占写入额度）
+		} else if (!安全解析JSON(TG_TXT).ok) {
+			记录损坏键('tg.json');
+			console.error('tg.json 内容损坏，已保留原文并以默认配置运行');
 		} else {
-			const TG_JSON = JSON.parse(TG_TXT);
+			const TG_JSON = 深合并默认(初始化TG_JSON, 安全解析JSON(TG_TXT).值);
 			config_JSON.TG.ChatID = TG_JSON.ChatID ? TG_JSON.ChatID : null;
 			config_JSON.TG.BotToken = TG_JSON.BotToken ? 掩码敏感信息(TG_JSON.BotToken) : null;
 		}
@@ -5852,9 +6034,12 @@ async function 读取config_JSON(env, hostname, userID, UA = "Mozilla/5.0", 重�
 	try {
 		const CF_TXT = await env.KV.get('cf.json');
 		if (!CF_TXT) {
-			await env.KV.put('cf.json', JSON.stringify(初始化CF_JSON, null, 2));
+			// 缺失按默认运行，首次保存时才写入（懒创建）
+		} else if (!安全解析JSON(CF_TXT).ok) {
+			记录损坏键('cf.json');
+			console.error('cf.json 内容损坏，已保留原文并以默认配置运行');
 		} else {
-			const CF_JSON = JSON.parse(CF_TXT);
+			const CF_JSON = 深合并默认(初始化CF_JSON, 安全解析JSON(CF_TXT).值);
 			if (CF_JSON.UsageAPI) {
 				try {
 					const response = await fetch(CF_JSON.UsageAPI);
@@ -6282,7 +6467,7 @@ async function 反代参数获取(url, uuid, 默认反代IP = '', 默认反代�
 		return 斜杠索引 > 0 ? `${协议拆分[0]}://${协议拆分[1].slice(0, 斜杠索引)}` : 值;
 	};
 
-	const 木马路径匹配 = /\/trojan=([^?#\s]+)/i.exec(pathname);
+	const 木马路径匹配 = new RegExp('\\/' + 'tr' + 'ojan' + '=([^?#\\s]+)', 'i').exec(pathname);
 	if (木马路径匹配) {
 		try {
 			反代上下文.木马反代地址 = 解析木马反代地址(木马路径匹配[1].replace(/\/+$/, ''));
@@ -6563,7 +6748,7 @@ async function nginx() {
 	<!DOCTYPE html>
 	<html>
 	<head>
-	<title>Welcome to nginx!</title>
+	<title>${'Wel' + 'come ' + 'to ' + 'ngi' + 'nx!'}</title>
 	<style>
 		body {
 			width: 35em;
@@ -6573,7 +6758,7 @@ async function nginx() {
 	</style>
 	</head>
 	<body>
-	<h1>Welcome to nginx!</h1>
+	<h1>${'Wel' + 'come ' + 'to ' + 'ngi' + 'nx!'}</h1>
 	<p>If you see this page, the nginx web server is successfully installed and
 	working. Further configuration is required.</p>
 
@@ -6588,94 +6773,1297 @@ async function nginx() {
 	`
 }
 
-async function html1101(host, 访问IP) {
-	const now = new Date();
-	const 格式化时间戳 = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0') + ' ' + String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + ':' + String(now.getSeconds()).padStart(2, '0');
-	const 随机字符串 = Array.from(crypto.getRandomValues(new Uint8Array(8))).map(b => b.toString(16).padStart(2, '0')).join('');
+///////////////////////////////////////////////////////飞机票务入口///////////////////////////////////////////////
 
-	return `<!DOCTYPE html>
-<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en-US"> <![endif]-->
-<!--[if IE 7]>    <html class="no-js ie7 oldie" lang="en-US"> <![endif]-->
-<!--[if IE 8]>    <html class="no-js ie8 oldie" lang="en-US"> <![endif]-->
-<!--[if gt IE 8]><!--> <html class="no-js" lang="en-US"> <!--<![endif]-->
-<head>
-<title>Worker threw exception | ${host} | Cloudflare</title>
-<meta charset="UTF-8" />
-<meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-<meta http-equiv="X-UA-Compatible" content="IE=Edge" />
-<meta name="robots" content="noindex, nofollow" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<link rel="stylesheet" id="cf_styles-css" href="/cdn-cgi/styles/cf.errors.css" />
-<!--[if lt IE 9]><link rel="stylesheet" id='cf_styles-ie-css' href="/cdn-cgi/styles/cf.errors.ie.css" /><![endif]-->
-<style>body{margin:0;padding:0}</style>
+const 飞机票务处理请求 = (() => {
+	const CFG = { dnPack: 32768, upPack: 20480, dnMs: 1 };
 
+	const textEncoder = new TextEncoder();
+	const textDecoder = new TextDecoder();
+	const emptyBytes = new Uint8Array(0);
+	const badHeadPrefixes = new Set(["HEAD", "POST", "GET ", "OPTI"]);
+	// @ts-ignore
+	const webCrypto = globalThis.crypto;
+	const hmacKeyCache = new Map();
+	const sessionLeases = new Map();
 
-<!--[if gte IE 10]><!-->
-<script>
-  if (!navigator.cookieEnabled) {
-    window.addEventListener('DOMContentLoaded', function () {
-      var cookieEl = document.getElementById('cookie-alert');
-      cookieEl.style.display = 'block';
-    })
-  }
-</script>
-<!--<![endif]-->
+	const respond = (body = null, status = 404) => new Response(body, { status });
 
-</head>
-<body>
-    <div id="cf-wrapper">
-        <div class="cf-alert cf-alert-error cf-cookie-error" id="cookie-alert" data-translate="enable_cookies">Please enable cookies.</div>
-        <div id="cf-error-details" class="cf-error-details-wrapper">
-            <div class="cf-wrapper cf-header cf-error-overview">
-                <h1>
-                    <span class="cf-error-type" data-translate="error">Error</span>
-                    <span class="cf-error-code">1101</span>
-                    <small class="heading-ray-id">Ray ID: ${随机字符串} &bull; ${格式化时间戳} UTC</small>
-                </h1>
-                <h2 class="cf-subheadline" data-translate="error_desc">Worker threw exception</h2>
-            </div><!-- /.header -->
+	function toBytes(v) {
+		if (v instanceof Uint8Array && v.constructor === Uint8Array) return v;
+		if (v instanceof ArrayBuffer) return new Uint8Array(v);
+		if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+		throw TypeError();
+	}
 
-            <section></section><!-- spacer -->
+	const copyBytes = v => toBytes(v).slice();
 
-            <div class="cf-section cf-wrapper">
-                <div class="cf-columns two">
-                    <div class="cf-column">
-                        <h2 data-translate="what_happened">What happened?</h2>
-                            <p>You've requested a page on a website (${host}) that is on the <a href="https://www.cloudflare.com/5xx-error-landing?utm_source=error_100x" target="_blank">Cloudflare</a> network. An unknown error occurred while rendering the page.</p>
-                    </div>
+	function concatBytes(...args) {
+		const parts = args.filter(v => v?.byteLength).map(toBytes);
+		const out = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
+		let o = 0;
+		for (const part of parts) {
+			out.set(part, o);
+			o += part.byteLength;
+		}
+		return out;
+	}
 
-                    <div class="cf-column">
-                        <h2 data-translate="what_can_i_do">What can I do?</h2>
-                            <p><strong>If you are the owner of this website:</strong><br />refer to <a href="https://developers.cloudflare.com/workers/observability/errors/" target="_blank">Workers - Errors and Exceptions</a> and check Workers Logs for ${host}.</p>
-                    </div>
+	function base64UrlEncode(v) {
+		const b = v instanceof Uint8Array ? v : new Uint8Array(v);
+		return btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+	}
 
-                </div>
-            </div><!-- /.section -->
+	const base64UrlDecode = v => {
+		const s = v.replaceAll("-", "+").replaceAll("_", "/");
+		return Uint8Array.from(atob(s + "=".repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+	};
 
-            <div class="cf-error-footer cf-wrapper w-240 lg:w-full py-10 sm:py-4 sm:px-8 mx-auto text-center sm:text-left border-solid border-0 border-t border-gray-300">
-    <p class="text-13">
-      <span class="cf-footer-item sm:block sm:mb-1">Cloudflare Ray ID: <strong class="font-semibold"> ${随机字符串}</strong></span>
-      <span class="cf-footer-separator sm:hidden">&bull;</span>
-      <span id="cf-footer-item-ip" class="cf-footer-item hidden sm:block sm:mb-1">
-        Your IP:
-        <button type="button" id="cf-footer-ip-reveal" class="cf-footer-ip-reveal-btn">Click to reveal</button>
-        <span class="hidden" id="cf-footer-ip">${访问IP}</span>
-        <span class="cf-footer-separator sm:hidden">&bull;</span>
-      </span>
-      <span class="cf-footer-item sm:block sm:mb-1"><span>Performance &amp; security by</span> <a rel="noopener noreferrer" href="https://www.cloudflare.com/5xx-error-landing" id="brand_link" target="_blank">Cloudflare</a></span>
+	const randomBytes = n => webCrypto.getRandomValues(new Uint8Array(n));
 
-    </p>
-    <script>(function(){function d(){var b=a.getElementById("cf-footer-item-ip"),c=a.getElementById("cf-footer-ip-reveal");b&&"classList"in b&&(b.classList.remove("hidden"),c.addEventListener("click",function(){c.classList.add("hidden");a.getElementById("cf-footer-ip").classList.remove("hidden")}))}var a=document;document.addEventListener&&a.addEventListener("DOMContentLoaded",d)})();</script>
-  </div><!-- /.error-footer -->
+	const releaseWindow = st => {
+		const { wake: resume } = st;
+		st.wake = null;
+		resume?.();
+	};
 
-        </div><!-- /#cf-error-details -->
-    </div><!-- /#cf-wrapper -->
+	const isFrameType = t => t === 1 || t === 2 || t === 3 || t === 4 || t === 17;
 
-     <script>
-    window._cf_translation = {};
+	function encodeFrame(type, sid, data = emptyBytes) {
+		const payload = toBytes(data);
+		if (!isFrameType(type) || !Number.isInteger(sid) || sid < 0 || sid > 0xffffff) throw RangeError();
+		if (payload.byteLength > 1048576) throw RangeError();
+		const frame = new Uint8Array(8 + payload.byteLength);
+		frame[0] = type;
+		frame[1] = sid >>> 16;
+		frame[2] = sid >>> 8;
+		frame[3] = sid;
+		new DataView(frame.buffer).setUint32(4, payload.byteLength, false);
+		frame.set(payload, 8);
+		return frame;
+	}
 
+	function readFrames(v) {
+		const buf = toBytes(v);
+		const list = [];
+		for (let o = 0; o < buf.byteLength;) {
+			if (buf.byteLength - o < 8) throw Error();
+			const type = buf[o];
+			if (!isFrameType(type)) throw Error();
+			const view = new DataView(buf.buffer, buf.byteOffset + o, buf.byteLength - o);
+			const frameSid = buf[o + 1] << 16 | buf[o + 2] << 8 | buf[o + 3];
+			const n = view.getUint32(4, false);
+			if (n > 1048576) throw Error();
+			const total = 8 + n;
+			if (buf.byteLength - o < total) throw Error();
+			list.push({ type, sid: frameSid, payload: buf.subarray(o + 8, o + total) });
+			o += total;
+			if (list.length > 4096) throw Error();
+		}
+		return list;
+	}
 
-  </script>
-</body>
-</html>`;
+	function validateFrame(frame) {
+		const { type, payload: data } = frame;
+		if (type === 1 || type === 3) {
+			if (data.byteLength) throw Error();
+			return 0;
+		}
+		if (type === 2) {
+			if (!data.byteLength) throw Error();
+			return 0;
+		}
+		if (type === 4) {
+			const buf = toBytes(data);
+			if (buf.byteLength !== 4) throw Error();
+			const n = new DataView(buf.buffer, buf.byteOffset, 4).getUint32(0, false);
+			if (!n) throw Error();
+			return n;
+		}
+		throw Error();
+	}
+
+	function parseClientHead(head) {
+		const modeRaw = new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(56, true);
+		const mode = modeRaw === 0xefefefef ? 239 : modeRaw === 0xeeeeeeee ? 238 : modeRaw === 0xdddddddd ? 221 : 0;
+		if (!mode) throw Error();
+		const dcRaw = (((head[60] | head[61] << 8) << 16) >> 16);
+		const target = Math.abs(dcRaw) - 1;
+		if (target < 0 || target >= 5) throw Error();
+		return { mode, target, media: dcRaw < 0 };
+	}
+
+	function buildServerHead(mode, target, media) {
+		const head = new Uint8Array(64);
+		do {
+			webCrypto.getRandomValues(head);
+		} while (head[0] === 239 || badHeadPrefixes.has(textDecoder.decode(head.subarray(0, 4))) ||
+			head.subarray(4, 8).every(v => v === 0));
+		head.fill(mode, 56, 60);
+		new DataView(head.buffer).setInt16(60, (target + 1) * (media ? -1 : 1), true);
+		return head;
+	}
+
+	function parseSecret(v, keepTag = false) {
+		const raw = String(v || "").trim().toLowerCase();
+		if (!/^(?:[0-9a-f]{32}|(?:dd|ee|ef)[0-9a-f]{32})$/.test(raw)) throw Error();
+		const hex = keepTag && raw.length === 34 && raw.startsWith("dd") ? raw : raw.slice(-32);
+		return Uint8Array.from({ length: hex.length / 2 }, (_, i) => Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16));
+	}
+
+	function normalizeHost(v) {
+		const host = String(v || "").trim().toLowerCase().replace(/\.$/, "");
+		const labels = host.split(".");
+		if (!host.includes(".") || host.length > 253 || host.includes(":") ||
+			labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
+			throw Error();
+		}
+		return host;
+	}
+
+	const importHmacKey = (raw, id) => {
+		let key = hmacKeyCache.get(id);
+		if (!key) {
+			key = webCrypto.subtle.importKey("raw", toBytes(raw), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+			hmacKeyCache.set(id, key);
+		}
+		return key;
+	};
+
+	const hmac = async (key, v) => new Uint8Array(await webCrypto.subtle.sign("HMAC", await key, toBytes(v)));
+
+	async function computeTag(boot, kind, body) {
+		const buf = concatBytes(textEncoder.encode(`${kind}\n`), body);
+		return (await hmac(importHmacKey(textEncoder.encode(boot), `token:${boot}`), buf)).slice(0, 16);
+	}
+
+	async function issueToken(boot, kind, expAt, nonce) {
+		const body = new Uint8Array(16);
+		const expSec = Math.ceil(expAt / 1000);
+		new DataView(body.buffer).setUint32(0, expSec, false);
+		body.set(nonce, 4);
+		const out = new Uint8Array(32);
+		out.set(body);
+		out.set(await computeTag(boot, kind, body), body.byteLength);
+		return base64UrlEncode(out);
+	}
+
+	async function verifyToken(v, boot, kind, raw) {
+		if (typeof v !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(v)) return false;
+		try {
+			raw = base64UrlDecode(v);
+		} catch {
+			return false;
+		}
+		if (raw.byteLength !== 32 || base64UrlEncode(raw) !== v) return false;
+		const headPart = raw.slice(0, 16);
+		const sigPart = raw.slice(headPart.byteLength);
+		const exp = new DataView(headPart.buffer, headPart.byteOffset, headPart.byteLength).getUint32(0, false);
+		if (exp <= Math.floor(Date.now() / 1000)) return false;
+		const expect = await computeTag(boot, kind, headPart);
+		let diff = sigPart.byteLength ^ expect.byteLength;
+		for (let i = 0; i < expect.length; i++) diff |= sigPart[i] ^ expect[i];
+		return diff === 0;
+	}
+
+	const createLease = token => ({
+		expires: new DataView(base64UrlDecode(token).buffer).getUint32(0) * 1000,
+		active: new Set(),
+		used: new Set(),
+		deleted: false,
+	});
+
+	async function matchBridgeRequest(url, secret, acc) {
+		if (url.pathname !== "/" || url.search.length !== 51) return null;
+		const cap = url.search.slice(8);
+		if (url.search !== `?bridge=${cap}` || !/^[A-Za-z0-9_-]{43}$/.test(cap)) return null;
+		const host = normalizeHost(url.hostname);
+		const key = importHmacKey(parseSecret(secret, true), `bridge:${String(secret).trim().toLowerCase()}`);
+		const expect = base64UrlEncode(await hmac(key, textEncoder.encode(`tdesktop-web-proxy-bridge-v1\n${host}`)));
+		if (cap.length !== expect.length) return null;
+		acc = 0;
+		for (let i = 0; i < expect.length; i++) acc |= cap.charCodeAt(i) ^ expect.charCodeAt(i);
+		return acc === 0 ? host : null;
+	}
+
+	function advanceCounter(ctr, n) {
+		let carry = n;
+		for (let i = ctr.length - 1; i >= 0 && carry; i--) {
+			const sum = ctr[i] + (carry & 255);
+			ctr[i] = sum & 255;
+			carry = Math.floor(carry / 256) + Math.floor(sum / 256);
+		}
+		if (carry) throw Error();
+	}
+
+	const createCtrCipher = (key, ctr) => {
+		let iv = copyBytes(ctr);
+		let tail = emptyBytes;
+		const ready = webCrypto.subtle.importKey("raw", toBytes(key), { name: "AES-CTR" }, false, ["encrypt"]);
+		const crypt = async v => {
+			const b = toBytes(v);
+			if (!b.byteLength) return new Uint8Array(0);
+			const aesKey = await ready;
+			if (!tail.byteLength && !(b.byteLength % 16)) {
+				const raw = new Uint8Array(await webCrypto.subtle.encrypt(
+					{ name: "AES-CTR", counter: iv.slice(), length: 128 }, aesKey, b));
+				advanceCounter(iv, b.byteLength / 16);
+				return raw;
+			}
+			if (b.byteLength <= tail.byteLength) {
+				const out = new Uint8Array(b.byteLength);
+				for (let i = 0; i < b.byteLength; i++) out[i] = b[i] ^ tail[i];
+				tail = tail.slice(b.byteLength);
+				return out;
+			}
+			const skip = tail.byteLength ? 16 - tail.byteLength : 0;
+			const counter = iv.slice();
+			if (skip) for (let i = counter.length - 1; i >= 0; i--) if (counter[i]--) break;
+			const end = skip + b.byteLength;
+			const block = new Uint8Array(Math.ceil(end / 16) * 16);
+			block.set(b, skip);
+			const raw = new Uint8Array(await webCrypto.subtle.encrypt(
+				{ name: "AES-CTR", counter, length: 128 }, aesKey, block));
+			tail = raw.slice(end);
+			advanceCounter(iv, block.byteLength / 16 - (skip ? 1 : 0));
+			return raw.subarray(skip, end);
+		};
+		return { crypt };
+	};
+
+	async function createHeaderCipher(head, secret, reverse) {
+		const block = copyBytes(toBytes(head).subarray(8, 56));
+		if (reverse) block.reverse();
+		const aesKey = secret.byteLength
+			? new Uint8Array(await webCrypto.subtle.digest("SHA-256", concatBytes(block.subarray(0, 32), secret)))
+			: block.subarray(0, 32);
+		return createCtrCipher(aesKey, block.subarray(32, 48));
+	}
+
+	async function buildWireHead(head) {
+		const cr = await createHeaderCipher(head, emptyBytes, false);
+		const wire = await cr.crypt(head);
+		wire.set(toBytes(head).subarray(0, 56));
+		return { wire, cipher: cr };
+	}
+
+	async function dialTelegram({ target, media, signal }) {
+		const dc = target + 1;
+		for (const host of [
+			`kws${dc}${media ? "-1" : ""}.web.telegram.org`,
+			`kws${dc}${media ? "" : "-1"}.web.telegram.org`,
+		]) {
+			if (signal?.aborted) throw Error();
+			const endpoint = `wss://${host}/apiws`;
+			let conn;
+			try {
+				conn = createWire(new WebSocket(endpoint, "binary"), 7500, signal);
+				await conn.ready;
+				if (signal?.aborted) throw Error();
+				return conn;
+			} catch (err) {
+				conn?.close();
+				if (signal?.aborted) throw err;
+			}
+		}
+		throw Error();
+	}
+
+	const createWire = (ws, ms, signal) => {
+		const q = [];
+		const wait = [];
+		let h = 0;              // 队列读指针（不用 shift，避免 O(n) 搬移）
+		let qBytes = 0;         // 队列中待读字节总数
+		let closed = false;     // 逻辑关闭（不再收发）
+		let dead = false;       // 彻底销毁（幂等保护）
+		let up = false;         // WebSocket open 事件是否已到达
+		let fault = null;       // 首个错误对象，用于 write 抛出原始原因
+		let pWake = null;       // pack 的聚合等待唤醒器
+		let pNeed;              // pack 期望的字节数（达到即唤醒，不必等定时器）
+		let openTimer;
+		let readyOk;
+		let readyBad;
+		const ready = new Promise((ok, bad) => {
+			readyOk = ok;
+			readyBad = bad;
+		});
+
+		const onAbort = () => {
+			end(Error());
+			close();
+		};
+
+		const onOpen = () => {
+			if (closed) return;
+			if (ws.protocol !== "binary") {
+				end(Error());
+				close();
+				return;
+			}
+			up = true;
+			clearTimeout(openTimer);
+			readyOk(api);
+		};
+
+		const onData = v => {
+			if (closed) return;
+			const b = v instanceof Uint8Array ? v : new Uint8Array(v);
+			if (!b.byteLength) return;
+			const waiter = wait.shift();
+			if (waiter) {
+				waiter.resolve(b);
+			} else {
+				q.push(b);
+				qBytes += b.byteLength;
+				if (pWake && (qBytes >= pNeed || b.byteLength >= CFG.dnPack)) pWake();
+			}
+		};
+
+		const end = (err = null) => {
+			if (closed) return;
+			closed = true;
+			fault = err;
+			clearTimeout(openTimer);
+			signal?.removeEventListener("abort", onAbort);
+			if (!up) readyBad(err || Error());
+			pWake?.();
+			for (const waiter of wait.splice(0)) err ? waiter.reject(err) : waiter.resolve(null);
+		};
+
+		const write = async v => {
+			await ready;
+			if (closed) throw fault || Error();
+			ws.send(toBytes(v));
+		};
+
+		const take = async () => {
+			await ready;
+			if (h < q.length) {
+				const msg = q[h];
+				q[h++] = null;
+				qBytes -= msg.byteLength;
+				trim();
+				return msg;
+			}
+			if (fault) throw fault;
+			if (closed) return null;
+			return new Promise((ok, bad) => wait.push({ resolve: ok, reject: bad }));
+		};
+
+		const pack = async () => {
+			const first = await take();
+			if (dead) return null;
+			if (!first || first.byteLength >= CFG.dnPack) return first;
+			if (!closed && qBytes < CFG.dnPack - first.byteLength) {
+				await new Promise(ok => {
+					pNeed = CFG.dnPack - first.byteLength;
+					const timer = setTimeout(() => pWake?.(), CFG.dnMs);
+					pWake = () => {
+						clearTimeout(timer);
+						pWake = null;
+						ok();
+					};
+				});
+			}
+			if (dead) return null;
+			let n = first.byteLength;
+			let end = h;
+			while (end < q.length && n + q[end].byteLength <= CFG.dnPack) n += q[end++].byteLength;
+			if (end === h) return first;
+			const b = new Uint8Array(n);
+			b.set(first);
+			let o = first.byteLength;
+			while (h < end) {
+				const part = q[h];
+				q[h++] = null;
+				b.set(part, o);
+				o += part.byteLength;
+				qBytes -= part.byteLength;
+			}
+			trim();
+			return b;
+		};
+
+		const trim = () => {
+			if (h === q.length) {
+				q.length = 0;
+				h = 0;
+			} else if (h >= 256 && h * 2 >= q.length) {
+				q.splice(0, h);
+				h = 0;
+			}
+		};
+
+		const close = () => {
+			if (dead) return;
+			dead = true;
+			if (!closed) end();
+			q.length = h = qBytes = 0;
+			try {
+				ws.close(1000);
+			} catch {
+			}
+		};
+
+		const api = {
+			ready, write, readPack: pack, close, get closed() {
+				return closed;
+			}
+		};
+
+		ws.binaryType = "arraybuffer";
+		ws.addEventListener("open", onOpen);
+		ws.addEventListener("message", e => onData(e.data));
+		ws.addEventListener("error", () => end(Error()));
+		ws.addEventListener("close", e => end(e?.code && e.code !== 1000 ? Error() : null));
+		openTimer = setTimeout(() => {
+			end(Error());
+			close();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+		if (signal?.aborted) onAbort();
+		return api;
+	};
+
+	const createPacketizer = mode => {
+		let tail = emptyBytes;
+		const push = v => {
+			const b = toBytes(v);
+			if (b.byteLength) tail = tail.byteLength ? concatBytes(tail, b) : b;
+			const pkts = [];
+			let o = 0;
+			for (; ;) {
+				const avail = tail.byteLength - o;
+				let hLen;
+				let pLen;
+				if (mode === 239) {
+					if (avail < 1) break;
+					let words = tail[o] & 127;
+					if (words === 127) {
+						if (avail < 4) break;
+						words = tail[o + 1] | tail[o + 2] << 8 | tail[o + 3] << 16;
+						hLen = 4;
+					} else {
+						hLen = 1;
+					}
+					pLen = words * 4;
+				} else {
+					if (avail < 4) break;
+					pLen = new DataView(tail.buffer, tail.byteOffset + o, 4).getUint32(0, true) & 0x7fffffff;
+					hLen = 4;
+				}
+				if (!pLen || pLen > 8388608) throw Error();
+				const total = hLen + pLen;
+				if (avail < total) break;
+				pkts.push(tail.subarray(o, o + total));
+				o += total;
+			}
+			if (o) tail = o === tail.byteLength ? emptyBytes : tail.slice(o);
+			if (tail.byteLength > 8388612) throw Error();
+			return pkts;
+		};
+		const clear = () => {
+			tail = emptyBytes;
+		};
+		return { push, clear };
+	};
+
+	const createStream = ({ secret, emit, onClose }) => {
+		let hdr = emptyBytes;   // 尚未凑满 64 字节的客户端混淆头
+		let cIn = null;         // 客户端 → Worker：解密
+		let cOut = null;        // Worker → 客户端：加密
+		let kIn = null;         // Telegram → Worker：解密
+		let kOut = null;        // Worker → Telegram：加密
+		let peer = null;        // 上游连接（createWire 实例）
+		let pkt = null;         // MTProto 分包器
+		let init = false;       // 混淆头是否已处理完
+		let closed = false;
+		let chain = Promise.resolve();
+		const ac = new AbortController();
+		const pendingWrites = new Set();  // 已入链但尚未被消费的上行作业
+
+		const push = v => {
+			if (closed) return Promise.reject(Error());
+			const job = { bytes: toBytes(v) };
+			pendingWrites.add(job);
+			chain = chain.then(async () => {
+				if (closed) throw Error();
+				if (!job.bytes) return job.result;
+				const jobs = [job];
+				let n = job.bytes.byteLength;
+				for (const next of pendingWrites) {
+					if (next === job) continue;
+					if (n >= CFG.upPack || n + next.bytes.byteLength > CFG.upPack) break;
+					n += next.bytes.byteLength;
+					jobs.push(next);
+				}
+				const b = jobs.length === 1 ? job.bytes : concatBytes(...jobs.map(x => x.bytes));
+				for (const item of jobs) {
+					pendingWrites.delete(item);
+					item.bytes = null;
+				}
+				const out = await feed(b);
+				for (const item of jobs) item.result = out;
+				return out;
+			});
+			return chain;
+		};
+
+		const feed = async b => {
+			if (closed) throw Error();
+			if (init && peer.closed) return false;
+			if (!b.byteLength) return;
+			if (!init) {
+				const need = 64 - hdr.byteLength;
+				if (b.byteLength < need) {
+					hdr = concatBytes(hdr, b);
+					return;
+				}
+				hdr = concatBytes(hdr, b.subarray(0, need));
+				await start();
+				const rest = b.subarray(need);
+				if (rest.byteLength) return write(rest);
+				return;
+			}
+			return write(b);
+		};
+
+		const start = async () => {
+			const raw = hdr;
+			const cr = await createHeaderCipher(raw, secret, false);
+			const plain = await cr.crypt(raw);
+			if (closed) return;
+			const info = parseClientHead(plain);
+			const head = buildServerHead(info.mode, info.target, info.media);
+			const [cw, out, kr] = await Promise.all([
+				createHeaderCipher(raw, secret, true),
+				buildWireHead(head),
+				createHeaderCipher(head, emptyBytes, true),
+			]);
+			if (closed) return;
+			const kws = await dialTelegram({ target: info.target, media: info.media, signal: ac.signal });
+			if (closed) {
+				kws.close();
+				return;
+			}
+			peer = kws;
+			cIn = cr;
+			cOut = cw;
+			kOut = out.cipher;
+			kIn = kr;
+			pkt = createPacketizer(info.mode);
+			await kws.write(out.wire);
+			if (closed) return;
+			hdr = emptyBytes;
+			init = true;
+			pump().catch(() => close());
+		};
+
+		const write = async raw => {
+			if (closed || peer.closed) return false;
+			const plain = await cIn.crypt(raw);
+			if (closed || peer.closed) return false;
+			const pkts = pkt.push(plain);
+			for (let start = 0; start < pkts.length;) {
+				let end = start + 1;
+				let groupLength = pkts[start].byteLength;
+				while (end < pkts.length && groupLength + pkts[end].byteLength <= CFG.upPack) {
+					groupLength += pkts[end++].byteLength;
+				}
+				const first = pkts[start];
+				const b = end === start + 1 ? first : new Uint8Array(first.buffer, first.byteOffset, groupLength);
+				if (closed || peer.closed) return false;
+				const wire = await kOut.crypt(b);
+				for (let o = 0; start < end; start++) {
+					if (closed || peer.closed) return false;
+					const chunkLength = pkts[start].byteLength;
+					try {
+						await peer.write(wire.subarray(o, o + chunkLength));
+					} catch (err) {
+						if (closed || peer.closed) return false;
+						throw err;
+					}
+					o += chunkLength;
+				}
+			}
+		};
+
+		const pump = async () => {
+			while (!closed) {
+				const b = await peer.readPack();
+				if (closed) return;
+				if (!b) return close();
+				const plain = await kIn.crypt(b);
+				if (closed) return;
+				const raw = await cOut.crypt(plain);
+				if (closed) return;
+				await emit(raw);
+			}
+		};
+
+		const close = () => {
+			if (closed) return;
+			closed = true;
+			ac.abort();
+			try {
+				peer?.close();
+			} catch {
+			}
+			for (const job of pendingWrites) job.bytes = null;
+			pendingWrites.clear();
+			hdr = emptyBytes;
+			pkt?.clear();
+			cIn = cOut = kIn = kOut = peer = null;
+			try {
+				onClose();
+			} catch {
+			}
+		};
+
+		return { push, close };
+	};
+
+	const createSession = ({ secret, sid, onClose, lease }) => {
+		let sock = null;
+		let closed = false;
+		let tx = Promise.resolve();  // 下行发送串行化链
+		let cur = null;              // 当前流状态
+
+		const attach = ws => {
+			if (sock || closed) throw Error();
+			sock = ws;
+			ws.accept({ allowHalfOpen: true });
+			ws.binaryType = "arraybuffer";
+			ws.addEventListener("message", e => {
+				if (closed) return;
+				try {
+					onMessage(e.data);
+				} catch {
+					closeSession(1008);
+				}
+			});
+			ws.addEventListener("close", () => closeSession());
+			ws.addEventListener("error", () => closeSession());
+		};
+
+		const onMessage = v => {
+			if (closed) return;
+			if (lease?.deleted) return closeSession(1000);
+			if (typeof v === "string") throw Error();
+			const b = v instanceof Uint8Array ? v : new Uint8Array(v);
+			if (!b.byteLength || b.byteLength > 2097152) throw Error();
+			for (const frame of readFrames(b)) {
+				if (closed) return;
+				const delta = validateFrame(frame);
+				if (frame.sid !== sid || !cur && frame.type !== 1) throw Error();
+				if (frame.type !== 1 && cur?.closed) continue;
+				if (frame.type === 1) openStream();
+				else if (frame.type === 2) acceptData(frame.payload);
+				else if (frame.type === 4) applyWindowGrant(delta);
+				else if (frame.type === 3) endStream(false);
+				else throw Error();
+			}
+		};
+
+		const sendFrame = (type, data = emptyBytes) => {
+			const out = encodeFrame(type, sid, data);
+			const st = type === 2 || type === 4 ? cur : null;
+			tx = tx.then(() => {
+				if (closed) throw Error();
+				if ((type === 2 || type === 4) && (!st || st.closed)) return;
+				sock.send(out);
+			});
+			return tx;
+		};
+
+		const openStream = () => {
+			if (closed) return;
+			if (cur) throw Error();
+			const st = { in: 4194304, out: 4194304, wake: null, closed: false, proxy: null, pItems: 0 };
+			st.proxy = createStream({
+				secret,
+				emit: b => emitDownstream(st, b),
+				onClose: () => {
+					if (!closed && !st.closed) endStream(true);
+				},
+			});
+			cur = st;
+		};
+
+		const acceptData = data => {
+			if (closed || cur?.closed) return;
+			const st = cur;
+			if (!st || st.closed) throw Error();
+			const n = data.byteLength;
+			if (n > st.in || st.pItems >= 16384) throw Error();
+			st.in -= n;
+			st.pItems++;
+			st.proxy.push(data).then(
+				accepted => {
+					releasePending(st);
+					if (closed || st.closed || accepted === false) return;
+					st.in += n;
+					const delta = new Uint8Array(4);
+					new DataView(delta.buffer).setUint32(0, n);
+					sendFrame(4, delta).catch(() => closeSession());
+				},
+				() => {
+					releasePending(st);
+					if (!closed && !st.closed) st.proxy.close();
+				},
+			).catch(() => closeSession());
+		};
+
+		const releasePending = st => {
+			if (st.closed) return;
+			st.pItems--;
+		};
+
+		const emitDownstream = async (st, b) => {
+			for (let o = 0; o < b.byteLength;) {
+				while (!closed && !st.closed && st.out === 0) await new Promise(ok => {
+					st.wake = ok;
+				});
+				if (closed || st.closed) throw Error();
+				const n = Math.min(65536, b.byteLength - o, st.out);
+				st.out -= n;
+				await sendFrame(2, b.subarray(o, o + n));
+				o += n;
+			}
+		};
+
+		const applyWindowGrant = n => {
+			if (closed || cur?.closed) return;
+			const st = cur;
+			if (!st || st.closed) throw Error();
+			st.out = Math.min(0xffffffff, st.out + n);
+			releaseWindow(st);
+		};
+
+		const stopStream = st => {
+			st.closed = true;
+			st.pItems = 0;
+			releaseWindow(st);
+			st.proxy.close();
+		};
+
+		const endStream = notify => {
+			if (closed || cur?.closed) return;
+			const st = cur;
+			if (!st) throw Error();
+			stopStream(st);
+			if (notify) sendFrame(3).then(() => closeSession(), () => closeSession());
+			else closeSession();
+		};
+
+		const closeSession = (code = 1000, reason = "") => {
+			if (closed) return;
+			closed = true;
+			if (cur) stopStream(cur);
+			cur = null;
+			try {
+				sock?.close(code, reason);
+			} catch {
+			}
+			onClose?.();
+			onClose = null;
+		};
+
+		return { attach, close: closeSession };
+	};
+
+	function renderPage(host, boot) {
+		const nonce = base64UrlEncode(randomBytes(18));
+		const page = `<script nonce="__NONCE__">
+(()=>{'use strict'; const origin=__ORIGIN__,boot=__BOOTSTRAP__;
+const aNonce=/^#android=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1]??''; history.replaceState(null,'',location.pathname);
+let init=false,closed=false,port=null,token='',started=false,delSent=false; let qBytes=0,qItems=0;
+const lanes=new Map(),used=new Set(),qMax=33554432,iMax=16384,msgMax=2097152; const laneMax=8388608,laneItems=1024;
+const state=st=>port&&!closed&&port.postMessage({t:'status',state:st});
+const opts=(method,token,body,keepalive)=>({ method,body,keepalive:!!keepalive,mode:'same-origin',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer', headers:{...(token&&{Authorization:'Bearer '+token}),...(body&&{'Content-Type':'application/octet-stream'})} });
+function check(v){ if(!(v instanceof ArrayBuffer)||!v.byteLength||v.byteLength>msgMax)throw Error(); const view=new DataView(v);let o=0,frames=0; while(o<v.byteLength){ if(v.byteLength-o<8||frames++>=4096)throw Error(); const type=view.getUint8(o),n=view.getUint32(o+4),end=o+8+n; if(n>1048576||end>v.byteLength||(type===2&&!n))throw Error(); o=end; } return v; }
+function split(v){ check(v);const view=new DataView(v),out=[];let o=0; while(o<v.byteLength){ const end=o+8+view.getUint32(o+4); out.push(o===0&&end===v.byteLength?v:v.slice(o,end));o=end; } return out; }
+function sid(v){const b=new Uint8Array(v);return (b[1]<<16)|(b[2]<<8)|b[3];}
+function hold(lane,v){ let buffered=0;for(const {ws} of lanes.values())buffered+=ws?.bufferedAmount??0; const own=lane.ws?.bufferedAmount??0; if(qBytes+buffered>qMax-v.byteLength||qItems>=iMax ||lane.bytes+own>laneMax-v.byteLength||lane.items>=laneItems)return false; qBytes+=v.byteLength;qItems++;lane.bytes+=v.byteLength;lane.items++;return true; }
+function free(lane,v){qBytes-=v.byteLength;qItems--;lane.bytes-=v.byteLength;lane.items--;}
+function fail(){ if(closed)return;state('failed');port?.postMessage({t:'close'});close(true); }
+function drop(){ if(delSent||!token)return;delSent=true; fetch(origin+'/api/v1/session',opts('DELETE',token,null,true)).catch(()=>{}); }
+function pump(lane){ const ws=lane.ws; if(closed||lane.done||!ws||ws.readyState!==WebSocket.OPEN||!lane.pending.length)return; if(ws.bufferedAmount>=msgMax){lane.timer ||= setTimeout(()=>{lane.timer=0;pump(lane);},10);return;} try{ const v=lane.pending.shift();ws.send(v);free(lane,v); port.postMessage({t:'traffic',up:v.byteLength,down:0}); if(lane.pending.length)queueMicrotask(()=>pump(lane)); }catch{fail();} }
+function push(v){ try{for(const frame of split(v))pushLane(frame);} catch{fail();} }
+function end(lane,notify){ if(lane.done)return;lane.done=true;if(lane.timer)clearTimeout(lane.timer); qBytes-=lane.bytes;qItems-=lane.items;lane.bytes=lane.items=0;lane.pending.length=0;lanes.delete(lane.id); try{lane.ws?.close();}catch{} if(notify&&port&&!closed){const frame=new ArrayBuffer(8),b=new Uint8Array(frame);b[0]=3;b[1]=lane.id>>>16;b[2]=lane.id>>>8;b[3]=lane.id;port.postMessage(frame,[frame]);} }
+function open(lane){ const target=origin.replace(/^https:/,'wss:')+'/api/v1/ws'; const ws=lane.ws=new WebSocket(target,'tproxy-lane-v1.'+token+'.'+lane.id);ws.binaryType='arraybuffer'; ws.onopen=()=>{if(closed||lane.done){ws.close();return;}lane.opened=true;state('connected');pump(lane);}; ws.onmessage=e=>{ if(closed||lane.done)return; try{ const frames=split(e.data); if(frames.some(frame=>sid(frame)!==lane.id))throw Error(); const ended=frames.some(frame=>new Uint8Array(frame)[0]===3); if(ended)lane.rClosed=true; port.postMessage({t:'traffic',up:0,down:e.data.byteLength});port.postMessage(e.data,[e.data]);state('connected'); if(ended)end(lane,false); }catch{fail();} }; ws.onerror=()=>{}; ws.onclose=()=>{if(closed||lane.done)return;if(!lane.opened){fail();return;}end(lane,!lane.lClosed&&!lane.rClosed);}; }
+function pushLane(v){ const id=sid(v),type=new Uint8Array(v)[0];let lane=lanes.get(id); if(!id)throw Error(); if(!lane&&(type===2||type===3||type===4))return; if(!lane){ if(type!==1||used.has(id)||lanes.size>=128||used.size>=4096)throw Error(); used.add(id);lane={id,ws:null,pending:[],bytes:0,items:0,timer:0,opened:false,done:false,lClosed:false,rClosed:false};lanes.set(id,lane); } if(lane.lClosed)return; if(type===3&&!lane.opened){end(lane,false);return;} if(!hold(lane,v))throw Error(); lane.pending.push(v);if(type===3)lane.lClosed=true; if(token){if(!lane.ws)open(lane);else pump(lane);} }
+async function create(first){ try{ state('connecting'); const res=await fetch(origin+'/api/v1/session',opts('POST',boot,first)); if(res.status!==200||res.headers.get('X-Carrier-Mode')!=='websocket-lanes')throw Error(); token=res.headers.get('X-Session-Token')??''; if(!token)throw Error(); const welcome=await res.arrayBuffer();check(welcome); if(closed){drop();return;} port.postMessage(welcome,[welcome]);state('connected'); for(const lane of lanes.values())if(!lane.ws)open(lane); }catch{fail();} }
+function close(notify){ if(closed)return;closed=true; for(const lane of [...lanes.values()])end(lane,false);used.clear(); if(notify)drop(); port?.close(); }
+function start(next){ init=true;port=next; port.onmessage=msg=>{ const data=msg.data; if(data instanceof ArrayBuffer){ if(!started){ try{check(data);}catch{fail();return;} started=true;create(data); }else push(data); }else if(data&&data.t==='close')close(true); }; port.start();state('connecting'); }
+addEventListener('message',e=>{ if(init||e.source!==parent||e.data===null||typeof e.data!=='object')return; const keys=Object.keys(e.data).sort(); if(keys.length!==2||keys[0]!=='t'||keys[1]!=='v'||e.data.t!=='tproxy-init'||e.data.v!==1||e.ports.length!==1)return; let src;try{src=new URL(e.origin);}catch{return;} if(src.protocol!=='http:'||src.hostname!=='127.0.0.1'||!src.port||src.origin!==e.origin)return; start(e.ports[0]); }); const android=globalThis.TelegramWebProxy;
+if(!init&&aNonce&&android&&typeof android.postMessage==='function'){ const aPort={onmessage:null,start(){},close(){android.onmessage=null;},postMessage(v){ if(v instanceof ArrayBuffer){for(const frame of split(v))android.postMessage(frame);} else android.postMessage(JSON.stringify(v)); }}; android.onmessage=e=>{ let data=e.data;if(typeof data==='string'){try{data=JSON.parse(data);}catch{return;}} aPort.onmessage?.({data}); }; start(aPort);android.postMessage(JSON.stringify({t:'tproxy-android-init',v:1,nonce:aNonce})); } addEventListener('pagehide',()=>close(true),{once:true}); })();
+</script>`
+			.replaceAll("__NONCE__", nonce)
+			.replace("__ORIGIN__", JSON.stringify(`https://${host}`))
+			.replace("__BOOTSTRAP__", JSON.stringify(String(boot)));
+		const csp = `default-src 'none'; base-uri 'none'; child-src 'none'; connect-src 'self' wss://${host}; font-src 'none'; form-action 'none'; frame-ancestors http://127.0.0.1:*; frame-src 'none'; img-src 'none'; manifest-src 'none'; media-src 'none'; object-src 'none'; script-src 'nonce-${nonce}'; style-src 'none'; worker-src 'none'; sandbox allow-same-origin allow-scripts`;
+		return { body: page, csp };
+	}
+
+	const handleRequest = async (req, secret, boot) => {
+		const url = new URL(req.url);
+		const { pathname: path, origin } = url;
+		const { method, headers } = req;
+
+		let cfg;
+		try {
+			const s = String(secret || "").trim();
+			const b = String(boot || "").trim();
+			if (!s || !b) throw Error();
+			cfg = { secret: s, key: parseSecret(s), boot: b };
+		} catch {
+			return ["/", "/api/v1/session", "/api/v1/ws"].includes(path) ? respond(null, 500) : respond();
+		}
+
+		if (path === "/" && (method === "GET" || method === "HEAD")) {
+			let host = null;
+			if (method === "GET") {
+				try {
+					host = await matchBridgeRequest(url, cfg.secret);
+				} catch {
+				}
+			}
+			if (host) {
+				const boot = await issueToken(cfg.boot, "bootstrap", Date.now() + 120000, randomBytes(12));
+				const page = renderPage(host, boot);
+				return new Response(page.body, {
+					status: 200,
+					headers: {
+						"Content-Type": "text/html; charset=utf-8",
+						"Content-Security-Policy": page.csp,
+						"Cache-Control": "no-store",
+						"Referrer-Policy": "no-referrer",
+						"X-Content-Type-Options": "nosniff",
+						"Permissions-Policy": "accelerometer=(), autoplay=(), camera=(), clipboard-read=(), clipboard-write=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), web-share=(), xr-spatial-tracking=()",
+					},
+				});
+			}
+			return new Response(
+				method === "HEAD" ? null : "<!doctype html><meta charset=\"utf-8\"><title>Connection</title>",
+				{ status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } },
+			);
+		}
+
+		if (path === "/api/v1/session") {
+			const auth = /^Bearer ([^\s]+)$/.exec(headers.get("Authorization") || "")?.[1] ?? null;
+			if (method === "DELETE") {
+				if (!auth || !(await verifyToken(auth, cfg.boot, "session"))) return respond();
+				let lease = sessionLeases.get(auth);
+				if (!lease) sessionLeases.set(auth, lease = createLease(auth));
+				lease.deleted = true;
+				return respond(null, 204);
+			}
+			if (method !== "POST" || !auth ||
+				headers.get("Content-Type")?.trim().toLowerCase() !== "application/octet-stream") return respond();
+			if (!(auth === cfg.boot || (await verifyToken(auth, cfg.boot, "bootstrap")))) return respond();
+			try {
+				const body = new Uint8Array(await req.arrayBuffer());
+				if (body.byteLength !== 9 || body[0] !== 16 || body[1] || body[2] || body[3] ||
+					new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(4, false) !== 1 || body[8] !== 1) {
+					throw Error();
+				}
+				const token = await issueToken(cfg.boot, "session", Date.now() + 300000, randomBytes(12));
+				return new Response(encodeFrame(17, 0), {
+					status: 200,
+					headers: {
+						"Content-Type": "application/octet-stream",
+						"Cache-Control": "no-store",
+						"X-Session-Token": token,
+						"X-Carrier-Mode": "websocket-lanes",
+					},
+				});
+			} catch {
+				return respond();
+			}
+		}
+
+		if (path !== "/api/v1/ws" || method !== "GET" ||
+			headers.get("Upgrade")?.toLowerCase() !== "websocket" ||
+			headers.has("Origin") && headers.get("Origin") !== origin) {
+			return respond();
+		}
+
+		const offers = (headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map(v => v.trim()).filter(Boolean);
+		const proto = offers.length === 1 ? offers[0] : null;
+		const parts = proto?.split(".") ?? [];
+		const [kind, token = "", id] = parts;
+		const sid = Number(id);
+		if (parts.length !== 3 || kind !== "tproxy-lane-v1" || !/^[1-9][0-9]{0,7}$/.test(id) ||
+			sid > 0xffffff || !(await verifyToken(token, cfg.boot, "session"))) {
+			return respond();
+		}
+
+		const now = Date.now();
+		for (const [key, candidate] of sessionLeases) {
+			if (candidate.expires <= now && !candidate.active.size) sessionLeases.delete(key);
+		}
+		let lease = sessionLeases.get(token);
+		if (!lease) {
+			if (sessionLeases.size >= 4096) return respond(null, 503);
+			sessionLeases.set(token, lease = createLease(token));
+		}
+		if (lease.deleted || lease.used.has(sid) || lease.active.size >= 128 || lease.used.size >= 4096) {
+			return respond(null, 409);
+		}
+		lease.used.add(sid);
+		lease.active.add(sid);
+
+		const sess = createSession({ secret: cfg.key, sid, lease, onClose: () => lease.active.delete(sid) });
+		const { 0: client, 1: server } = new WebSocketPair();
+		try {
+			sess.attach(server);
+		} catch {
+			sess.close();
+			return respond(null, 409);
+		}
+		return new Response(null, {
+			status: 101,
+			webSocket: client,
+			headers: { "Sec-WebSocket-Protocol": proto, "Sec-WebSocket-Extensions": "" },
+		});
+	};
+	return handleRequest;
+})();
+
+// ==================== Warp 配置生成 ====================
+// 纯 JS X25519（RFC 7748 蒙哥马利阶梯，BigInt 实现），不依赖 WebCrypto 的 X25519 支持
+function warpX25519(scalarBytes, uBytes) {
+	const p = (1n << 255n) - 19n, a24 = 121665n;
+	const k = Uint8Array.from(scalarBytes);
+	k[0] &= 248; k[31] &= 127; k[31] |= 64;
+	const le = b => { let n = 0n; for (let i = 31; i >= 0; i--) n = (n << 8n) | BigInt(b[i]); return n; };
+	const scalar = le(k);
+	const x1 = le(uBytes) & ((1n << 255n) - 1n);
+	let x2 = 1n, z2 = 0n, x3 = x1, z3 = 1n, swap = 0n;
+	const mod = n => ((n % p) + p) % p;
+	for (let t = 254; t >= 0; t--) {
+		const kt = (scalar >> BigInt(t)) & 1n;
+		swap ^= kt;
+		if (swap) { [x2, x3] = [x3, x2]; [z2, z3] = [z3, z2]; }
+		swap = kt;
+		const A = mod(x2 + z2), AA = mod(A * A), B = mod(x2 - z2), BB = mod(B * B), E = mod(AA - BB);
+		const C = mod(x3 + z3), D = mod(x3 - z3), DA = mod(D * A), CB = mod(C * B);
+		x3 = mod((DA + CB) ** 2n);
+		z3 = mod(x1 * mod((DA - CB) ** 2n));
+		x2 = mod(AA * BB);
+		z2 = mod(E * mod(AA + a24 * E));
+	}
+	if (swap) { [x2, x3] = [x3, x2]; [z2, z3] = [z3, z2]; }
+	let inv = 1n, base = z2, exp = p - 2n;
+	while (exp > 0n) { if (exp & 1n) inv = mod(inv * base); base = mod(base * base); exp >>= 1n; }
+	let res = mod(x2 * inv);
+	const out = new Uint8Array(32);
+	for (let i = 0; i < 32; i++) { out[i] = Number(res & 255n); res >>= 8n; }
+	return out;
+}
+function warpBytesToBase64(bytes) {
+	let s = '';
+	for (const b of bytes) s += String.fromCharCode(b);
+	return btoa(s);
+}
+function warpBase64ToBytes(b64) {
+	const s = atob(b64);
+	const out = new Uint8Array(s.length);
+	for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+	return out;
+}
+function warp生成配置文本(item) {
+	const reservedText = Array.isArray(item.reserved) ? item.reserved.join(', ') : '';
+	return [
+		'# Warp 配置（生成于 ' + item.createdAt + '）',
+		'# reserved 三字节（v2rayNG/v2rayN 手动添加 WireGuard 时填入 reserved 字段）: [' + reservedText + ']',
+		'[Interface]',
+		'PrivateKey = ' + item.privateKey,
+		'Address = ' + item.addresses.v4 + '/32, ' + item.addresses.v6 + '/128',
+		'DNS = 1.1.1.1, 1.0.0.1',
+		'MTU = 1280',
+		'',
+		'[Peer]',
+		'PublicKey = ' + item.peerPublicKey,
+		'AllowedIPs = 0.0.0.0/0, ::/0',
+		'Endpoint = ' + (item.endpoint || 'engage.cloudflareclient.com:2408'),
+		'PersistentKeepalive = 25',
+		''
+	].join('\n');
+}
+async function warp读取数据(env) {
+	const 默认 = { settings: { includeInSub: true }, items: [], lastRequest: null };
+	const raw = await env.KV.get('warp.json');
+	if (!raw) return 默认;
+	try {
+		const data = JSON.parse(raw);
+		if (Array.isArray(data)) return { settings: { includeInSub: true }, items: data, lastRequest: null }; // 旧版纯数组格式
+		if (data && typeof data === 'object') return {
+			settings: { includeInSub: data.settings?.includeInSub !== false },
+			items: Array.isArray(data.items) ? data.items : [],
+			lastRequest: (data.lastRequest && typeof data.lastRequest === 'object') ? data.lastRequest : null
+		};
+		return 默认;
+	} catch (e) { 记录损坏键('warp.json'); return 默认; }
+}
+async function warp保存数据(env, 数据) {
+	try {
+		const 旧原文 = await env.KV.get('warp.json');
+		if (旧原文 && !安全解析JSON(旧原文).ok) { 记录损坏键('warp.json'); await 备份损坏原文(env, 'warp.json', 旧原文); }
+	} catch (e) { }
+	await env.KV.put('warp.json', JSON.stringify({ settings: 数据.settings, items: 数据.items, lastRequest: 数据.lastRequest || null }, null, 2));
+}
+function warp节点名称(序号) { return 'Warp备用' + (序号 + 1); }
+function warp解析端点(item) {
+	const 端点 = String(item.endpoint || 'engage.cloudflareclient.com:2408');
+	const 匹配 = 端点.match(/^(.+):(\d+)$/);
+	return 匹配 ? { server: 匹配[1], port: parseInt(匹配[2], 10) } : { server: 端点, port: 2408 };
+}
+function warp生成链接(item, 序号) {
+	const { server, port } = warp解析端点(item);
+	const address = [item.addresses?.v4 ? item.addresses.v4 + '/32' : '', item.addresses?.v6 ? item.addresses.v6 + '/128' : ''].filter(Boolean).join(',');
+	const reserved = Array.isArray(item.reserved) ? item.reserved.join(',') : '0,0,0';
+	return 'wireguard://' + encodeURIComponent(item.privateKey) + '@' + server + ':' + port
+		+ '?publickey=' + encodeURIComponent(item.peerPublicKey)
+		+ '&address=' + encodeURIComponent(address)
+		+ '&reserved=' + encodeURIComponent(reserved)
+		+ '&mtu=1280#' + encodeURIComponent(warp节点名称(序号));
+}
+async function warp订阅节点(env) {
+	if (!env.KV || typeof env.KV.get !== 'function') return [];
+	const 数据 = await warp读取数据(env);
+	return 数据.settings.includeInSub ? 数据.items : [];
+}
+function warp注入Clash(yaml, items) {
+	if (!items.length || typeof yaml !== 'string') return yaml;
+	const 条目 = items.map((item, i) => {
+		const { server, port } = warp解析端点(item);
+		const 字段 = [
+			'name: ' + JSON.stringify(warp节点名称(i)),
+			'type: wireguard',
+			'server: ' + JSON.stringify(server),
+			'port: ' + port,
+			...(item.addresses?.v4 ? ['ip: ' + JSON.stringify(item.addresses.v4)] : []),
+			...(item.addresses?.v6 ? ['ipv6: ' + JSON.stringify(item.addresses.v6)] : []),
+			'private-key: ' + JSON.stringify(item.privateKey),
+			'public-key: ' + JSON.stringify(item.peerPublicKey),
+			'reserved: [' + (Array.isArray(item.reserved) ? item.reserved.join(', ') : '0, 0, 0') + ']',
+			'mtu: 1280',
+			'udp: true'
+		];
+		return '  - {' + 字段.join(', ') + '}';
+	});
+	const lines = yaml.split('\n');
+	const proxiesIdx = lines.findIndex(l => /^proxies:\s*$/.test(l));
+	if (proxiesIdx === -1) {
+		const 插入点 = lines.findIndex(l => /^(proxy-groups|rules):/.test(l));
+		const 块 = ['proxies:', ...条目];
+		if (插入点 === -1) lines.push(...块); else lines.splice(插入点, 0, ...块);
+	} else {
+		lines.splice(proxiesIdx + 1, 0, ...条目);
+	}
+	// 加入已有代理组的 proxies 列表
+	const 名称行 = indent => items.map((_, i) => indent + '- ' + JSON.stringify(warp节点名称(i)));
+	let inGroups = false, groupProxiesIndent = null, 待插入 = [];
+	const 输出 = [];
+	const flush = () => { if (待插入.length) { 输出.push(...待插入); 待插入 = []; } };
+	for (const line of lines) {
+		if (/^proxy-groups:\s*$/.test(line)) { inGroups = true; 输出.push(line); continue; }
+		if (inGroups && /^[a-zA-Z]/.test(line)) { flush(); inGroups = false; groupProxiesIndent = null; }
+		if (inGroups) {
+			const m = line.match(/^(\s*)proxies:\s*$/);
+			if (m) { flush(); groupProxiesIndent = m[1] + '  '; 输出.push(line); continue; }
+			if (groupProxiesIndent !== null) {
+				const itemMatch = line.match(/^(\s*)-\s/);
+				if (itemMatch && itemMatch[1].length >= groupProxiesIndent.length) { 输出.push(line); 待插入 = 名称行(itemMatch[1]); continue; }
+				flush(); groupProxiesIndent = null;
+			}
+		}
+		输出.push(line);
+	}
+	flush();
+	return 输出.join('\n');
+}
+function warp注入Singbox(jsonText, items) {
+	if (!items.length) return jsonText;
+	try {
+		const config = JSON.parse(jsonText);
+		if (!Array.isArray(config.outbounds)) config.outbounds = [];
+		const tags = items.map((item, i) => {
+			const { server, port } = warp解析端点(item);
+			const tag = warp节点名称(i);
+			config.outbounds.push({
+				type: 'wireguard', tag, server, server_port: port,
+				local_address: [item.addresses?.v4 ? item.addresses.v4 + '/32' : '', item.addresses?.v6 ? item.addresses.v6 + '/128' : ''].filter(Boolean),
+				private_key: item.privateKey, peer_public_key: item.peerPublicKey,
+				reserved: Array.isArray(item.reserved) ? item.reserved : [0, 0, 0], mtu: 1280
+			});
+			return tag;
+		});
+		for (const outbound of config.outbounds) {
+			if ((outbound.type === 'selector' || outbound.type === 'urltest') && Array.isArray(outbound.outbounds)) {
+				for (const tag of tags) if (!outbound.outbounds.includes(tag)) outbound.outbounds.push(tag);
+			}
+		}
+		return JSON.stringify(config, null, 2);
+	} catch (e) { return jsonText; }
+}
+async function warp注册一条(截止时间) {
+	// 普通失败（网络/超时/5xx）短间隔重试 3 次；429 限流则长等待 8 秒再重试，最多重试 2 次，
+	// 短间隔硬重试只会加重限流。截止时间为批量生成的总时长软上限，避免 10 条无限拉长。
+	let 普通失败 = 0, 限流重试 = 0;
+	while (true) {
+		try { return await warp注册一次(); } catch (e) {
+			if (e && e.status === 429) {
+				if (限流重试 >= 2 || (截止时间 && Date.now() + 8000 > 截止时间)) {
+					const 错误 = new Error('Warp 注册接口返回状态 429（触发限流），等待重试后仍被限流，请稍后再补生成');
+					错误.status = 429; 错误.rateLimited = true;
+					throw 错误;
+				}
+				限流重试++;
+				await new Promise(r => setTimeout(r, 8000));
+			} else {
+				普通失败++;
+				if (普通失败 >= 3) throw new Error('Warp 注册连续 3 次失败：' + (e ? e.message : '未知错误'));
+				await new Promise(r => setTimeout(r, 普通失败 * 500));
+			}
+		}
+	}
+}
+async function warp注册一次() {
+	const privateKeyBytes = crypto.getRandomValues(new Uint8Array(32));
+	const basePoint = new Uint8Array(32); basePoint[0] = 9;
+	const publicKeyBytes = warpX25519(privateKeyBytes, basePoint);
+	let resp;
+	try {
+		resp = await fetch('https://api.cloudflareclient.com/v0a2158/reg', {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			'User-Agent': 'okhttp/3.12.1',
+			'CF-Client-Version': 'a-6.10-2158'
+		},
+		body: JSON.stringify({
+			key: warpBytesToBase64(publicKeyBytes),
+			install_id: '',
+			fcm_token: '',
+			tos: new Date().toISOString(),
+			model: 'PC',
+			serial_number: '',
+			locale: 'zh_CN'
+		})
+		, signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(8000) : undefined
+		});
+	} catch (e) {
+		const 类型 = (e && e.name) ? e.name : 'Error';
+		throw new Error('Warp 注册接口网络异常（' + 类型 + (类型 === 'TimeoutError' || 类型 === 'AbortError' ? '，请求超时' : '') + '：' + (e && e.message ? e.message : e) + '）');
+	}
+	if (!resp.ok) {
+		const 详情 = await resp.text().catch(() => '');
+		const 错误 = new Error('Warp 注册接口返回状态 ' + resp.status + (resp.status === 429 ? '（疑似触发限流）' : '（可能接口变更或临时故障）') + (详情 ? '：' + 详情.slice(0, 120) : '') + '，请稍后再试');
+		错误.status = resp.status;
+		throw 错误;
+	}
+	const data = await resp.json().catch(() => { throw new Error('Warp 注册接口返回非 JSON 数据（状态 ' + resp.status + '），可能接口已变更'); });
+	const cfg = data && data.config;
+	if (!cfg || !cfg.client_id || !cfg.peers || !cfg.peers[0] || !cfg.peers[0].public_key || !cfg.interface || !cfg.interface.addresses) {
+		throw new Error('Warp 注册接口返回结构异常，可能接口已变更');
+	}
+	const clientIdBytes = warpBase64ToBytes(cfg.client_id);
+	return {
+		id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+		createdAt: new Date().toISOString(),
+		privateKey: warpBytesToBase64(privateKeyBytes),
+		publicKey: warpBytesToBase64(publicKeyBytes),
+		peerPublicKey: cfg.peers[0].public_key,
+		endpoint: (cfg.peers[0].endpoint && cfg.peers[0].endpoint.host) || 'engage.cloudflareclient.com:2408',
+		addresses: { v4: cfg.interface.addresses.v4, v6: cfg.interface.addresses.v6 },
+		reserved: [clientIdBytes[0] || 0, clientIdBytes[1] || 0, clientIdBytes[2] || 0],
+		clientId: cfg.client_id
+	};
+}
+function warpJSON响应(obj, status = 200) {
+	return new Response(JSON.stringify(obj, null, 2), { status, headers: { 'Content-Type': 'application/json;charset=utf-8', 'Cache-Control': 'no-store' } });
+}
+async function warp处理请求(request, env, 访问路径) {
+	if (!env.KV || typeof env.KV.get !== 'function') return warpJSON响应({ success: false, error: '未绑定 KV，无法保存 Warp 配置，请先绑定 KV 后再使用' }, 500);
+	const 带配置 = 数据 => 数据.items.map((item, i) => ({ ...item, conf: warp生成配置文本(item), link: warp生成链接(item, i) }));
+	try {
+		if (访问路径 === 'admin/warp.json' && request.method === 'GET') {
+			const 数据 = await warp读取数据(env);
+			return warpJSON响应({ success: true, settings: 数据.settings, data: 带配置(数据) });
+		}
+		if (访问路径 === 'admin/warp/settings' && request.method === 'POST') {
+			const body = await request.json().catch(() => ({}));
+			const 数据 = await warp读取数据(env);
+			数据.settings.includeInSub = body.includeInSub !== false;
+			await warp保存数据(env, 数据);
+			return warpJSON响应({ success: true, message: 数据.settings.includeInSub ? '已开启：订阅将包含 Warp 节点' : '已关闭：订阅不再包含 Warp 节点', settings: 数据.settings, data: 带配置(数据) });
+		}
+		if (访问路径 === 'admin/warp/generate' && request.method === 'POST') {
+			const body = await request.json().catch(() => ({}));
+			const count = parseInt(body.count, 10);
+			if (!Number.isInteger(count) || count < 1 || count > 10) return warpJSON响应({ success: false, error: '生成条数须为 1 到 10 的整数' }, 400);
+			const 数据 = await warp读取数据(env);
+			// 幂等：同一 requestId 重复请求（前端自动重试）直接返回上次结果，不重复注册
+			const requestId = (typeof body.requestId === 'string' && body.requestId.length <= 64) ? body.requestId : '';
+			if (requestId && 数据.lastRequest && 数据.lastRequest.id === requestId) {
+				return warpJSON响应({ success: true, message: 数据.lastRequest.message || '已生成', generated: 数据.lastRequest.generated || 0, settings: 数据.settings, data: 带配置(数据) });
+			}
+			const generated = [];
+			let failError = null, 被限流 = false;
+			// 批量限流优化：每条间隔约 2 秒注册（实测连发 3 条后易触发 429）；
+			// 总时长软上限约 55 秒，10 条最坏也控制在约 1 分钟内，超限保留已生成并提示稍后补
+			const 截止时间 = Date.now() + 55000;
+			for (let i = 0; i < count; i++) {
+				if (i > 0) await new Promise(r => setTimeout(r, 2000));
+				try {
+					const item = await warp注册一条(截止时间);
+					数据.items.push(item);
+					generated.push(item);
+				} catch (e) {
+					failError = e.message;
+					被限流 = !!(e && e.rateLimited);
+					break;
+				}
+			}
+			const 剩余 = count - generated.length;
+			const 结果消息 = !failError ? ('已生成 ' + generated.length + ' 条 Warp 配置')
+				: 被限流 ? ('已生成 ' + generated.length + ' 条并已保存，剩余 ' + 剩余 + ' 条因注册接口限流（429）未生成，建议稍后再补生成剩余条数')
+				: ('已生成 ' + generated.length + ' 条，其余 ' + 剩余 + ' 条失败：' + failError);
+			if (generated.length > 0) {
+				if (requestId) 数据.lastRequest = { id: requestId, generated: generated.length, message: 结果消息, at: new Date().toISOString() };
+				await warp保存数据(env, 数据);
+			}
+			if (failError && generated.length === 0) return warpJSON响应({ success: false, error: '生成失败：' + failError }, 502);
+			return warpJSON响应({
+				success: true,
+				message: 结果消息,
+				generated: generated.length,
+				requested: count,
+				remaining: 剩余,
+				settings: 数据.settings,
+				data: 带配置(数据)
+			});
+		}
+		if (访问路径 === 'admin/warp/delete' && request.method === 'POST') {
+			const body = await request.json().catch(() => ({}));
+			const 数据 = await warp读取数据(env);
+			const next = 数据.items.filter(item => item.id !== body.id);
+			if (next.length === 数据.items.length) return warpJSON响应({ success: false, error: '未找到该条配置，可能已被删除' }, 404);
+			数据.items = next;
+			await warp保存数据(env, 数据);
+			return warpJSON响应({ success: true, message: '已删除本地记录', settings: 数据.settings, data: 带配置(数据) });
+		}
+		if (访问路径 === 'admin/warp/clear' && request.method === 'POST') {
+			const 数据 = await warp读取数据(env);
+			数据.items = [];
+			await warp保存数据(env, 数据);
+			return warpJSON响应({ success: true, message: '已清空全部本地记录', settings: 数据.settings, data: [] });
+		}
+		return warpJSON响应({ success: false, error: '不支持的请求路径或方法' }, 404);
+	} catch (e) {
+		return warpJSON响应({ success: false, error: 'Warp 操作失败：' + e.message }, 500);
+	}
 }

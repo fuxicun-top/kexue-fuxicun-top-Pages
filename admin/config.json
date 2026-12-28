@@ -14,6 +14,18 @@
   "启用0RTT": true,
   "TLS分片": "Shadowrocket",
   "随机路径": true,
+  "ALPN": "h2",
+  "连接复用": {
+    "启用": false,
+    "xmux": {
+      "maxConnections": 4,
+      "maxConcurrency": 0,
+      "cMaxReuseTimes": 0,
+      "hMaxRequestTimes": 0,
+      "hMaxReusableSecs": 3600,
+      "hKeepAlivePeriod": 0
+    }
+  },
   "ECH": true,
   "ECHConfig": {
     "DNS": "https://dns.alidns.com/dns-query",
