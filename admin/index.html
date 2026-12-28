@@ -28827,6 +28827,7 @@ input:focus,select:focus,textarea:focus{outline-color:#f97316!important;border-c
 		async function updateVersionBadgeHealthByLatest(currentVersion) {
 			const currentVersionNumber = parseVersionNumber(currentVersion);
 			const latestVersionNumber = await fetchLatestOnlineVersionNumber();
+			if (!currentVersionNumber) { console.log('[Version] 当前版本未知（无后端/静态预览），不提示更新'); return; }
 			const diff = currentVersionNumber - latestVersionNumber;
 			console.log(`[Version] 版本比较: current=${currentVersionNumber}, latest=${latestVersionNumber}, diff=${diff}`);
 			if (diff < 0) showVersionUpdateNotice(currentVersionNumber, latestVersionNumber);
