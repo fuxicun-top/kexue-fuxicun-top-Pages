@@ -821,7 +821,15 @@
 			box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3)
 		}
 
-		/* UUID easter egg */
+		/* UUID easter egg：仅这两个元素禁双击缩放，保留滚动与页面其他区域缩放；
+		   不用 touch-action:none，否则从宽输入框起手也无法滚动页面，长按静止不受影响，
+		   真滑动时浏览器 pointercancel 与现有移动取消逻辑一致 */
+		label[for="nodeUUID"],
+		#nodeUUID {
+			touch-action: manipulation;
+			-webkit-tap-highlight-color: transparent
+		}
+
 		#nodeUUID {
 			cursor: pointer
 		}
