@@ -5,7 +5,7 @@ const 正式Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top
 // 测试域名自动走 test 分支静态页（固定提交避免分支缓存）；正式域名走 GitHub Pages。
 // 同一份 _worker.js/worker.js 可直接部署测试与正式，合并 main 时无需改静态地址。
 // test 分支静态文件更新后，把下面固定提交号改成最新静态提交即可。
-const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/54f603cc67a9a1dd05a77d133c8d0e352754bfc8';
+const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/0bd07d44884f608e2a90d9917aa8169d00be522b';
 const EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
 function 获取Pages静态页面(url, env) {
 	if (env && env.PAGES_STATIC_URL) return String(env.PAGES_STATIC_URL).replace(/\/$/, '');
@@ -7980,21 +7980,8 @@ async function warp注册一次() {
 		endpoint: (cfg.peers[0].endpoint && cfg.peers[0].endpoint.host) || 'engage.cloudflareclient.com:2408',
 		addresses: { v4: cfg.interface.addresses.v4, v6: cfg.interface.addresses.v6 },
 		reserved: [clientIdBytes[0] || 0, clientIdBytes[1] || 0, clientIdBytes[2] || 0],
-		clientId: cfg.client_id,
-		regId: data.id || '',
-		regToken: data.token || ''
+		clientId: cfg.client_id
 	};
-}
-async function warp注销设备(item) {
-	if (!item || !item.regId || !item.regToken) return false;
-	try {
-		const resp = await fetch('https://api.cloudflareclient.com/v0a2158/reg/' + encodeURIComponent(item.regId), {
-			method: 'DELETE',
-			headers: { 'Authorization': 'Bearer ' + item.regToken, 'User-Agent': 'okhttp/3.12.1', 'CF-Client-Version': 'a-6.10-2158' },
-			signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(8000) : undefined
-		});
-		return resp.ok || resp.status === 404;
-	} catch (e) { return false; }
 }
 function warpJSON响应(obj, status = 200) {
 	return new Response(JSON.stringify(obj, null, 2), { status, headers: { 'Content-Type': 'application/json;charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -8063,21 +8050,17 @@ async function warp处理请求(request, env, 访问路径) {
 		if (访问路径 === 'admin/warp/delete' && request.method === 'POST') {
 			const body = await request.json().catch(() => ({}));
 			const 数据 = await warp读取数据(env);
-			const 目标 = 数据.items.find(item => item.id === body.id);
-			if (!目标) return warpJSON响应({ success: false, error: '未找到该条配置，可能已被删除' }, 404);
-			const 已注销 = await warp注销设备(目标);
-			数据.items = 数据.items.filter(item => item.id !== body.id);
+			const next = 数据.items.filter(item => item.id !== body.id);
+			if (next.length === 数据.items.length) return warpJSON响应({ success: false, error: '未找到该条配置，可能已被删除' }, 404);
+			数据.items = next;
 			await warp保存数据(env, 数据);
-			return warpJSON响应({ success: true, message: 已注销 ? '已删除并注销 Warp 设备' : '已删除本地记录（该配置生成时未保存注销凭据，设备无法注销，将由 Cloudflare 自动回收闲置设备）', settings: 数据.settings, data: 带配置(数据) });
+			return warpJSON响应({ success: true, message: '已删除本地记录', settings: 数据.settings, data: 带配置(数据) });
 		}
 		if (访问路径 === 'admin/warp/clear' && request.method === 'POST') {
 			const 数据 = await warp读取数据(env);
-			let 注销数 = 0;
-			for (const item of 数据.items) { if (await warp注销设备(item)) 注销数++; }
-			const 总数 = 数据.items.length;
 			数据.items = [];
 			await warp保存数据(env, 数据);
-			return warpJSON响应({ success: true, message: '已清空 ' + 总数 + ' 条，其中 ' + 注销数 + ' 台设备已注销' + (注销数 < 总数 ? '，其余为旧配置无注销凭据，将由 Cloudflare 自动回收' : ''), settings: 数据.settings, data: [] });
+			return warpJSON响应({ success: true, message: '已清空全部本地记录', settings: 数据.settings, data: [] });
 		}
 		return warpJSON响应({ success: false, error: '不支持的请求路径或方法' }, 404);
 	} catch (e) {
