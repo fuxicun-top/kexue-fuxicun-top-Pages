@@ -19104,7 +19104,7 @@
 						<button type="button" class="btn" onclick="copyAllWarpConfs()">一键复制全部配置</button>
 					</div>
 					<div id="warpList"></div>
-					<p style="margin:12px 0 0; line-height:1.7; opacity:.85;">说明：删除/清空只删本地记录，不注销 Warp 设备；私钥仅保存在 KV 与本后台，请勿外传配置。生成接口为非官方注册接口，若失败请稍后再试。</p>
+					<p style="margin:12px 0 0; line-height:1.7; opacity:.85;">说明：删除/清空只删本地记录，不注销 Warp 设备；私钥仅保存在 KV 与本后台，请勿外传配置。生成接口为非官方注册接口，连发易触发限流：批量生成会每条间隔约 2 秒注册、遇限流自动等待重试，生成 10 条可能需数十秒，请勿刷新页面；若仍限流，已生成的会保留，稍后再补生成剩余条数即可。</p>
 				</div>
 			</div>
 
@@ -35059,7 +35059,8 @@
 			if (!Number.isInteger(count) || count < 1 || count > 10) { showToast('生成条数须为 1 到 10 的整数', 'warning'); return; }
 			btn.disabled = true;
 			const oldText = btn.textContent;
-			btn.textContent = '生成中…';
+			btn.textContent = count > 1 ? '生成中…（批量生成需等待，请勿刷新）' : '生成中…';
+			if (status) status.textContent = '正在生成 ' + count + ' 条' + (count > 1 ? '，批量生成会间隔注册防限流，可能需要数十秒，请勿刷新页面…' : '…');
 			// 幂等标识：自动重试复用同一 requestId，服务端据此防重复生成
 			const requestId = 'warp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 			const doGenerate = () => fetchAdminJson('/admin/warp/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: count, requestId: requestId }) });
@@ -35073,7 +35074,9 @@
 					}
 					try {
 						result = await doGenerate();
-						if (result.res.status >= 500 && attempt < 2) continue;
+						// 限流（429）服务端已等待重试过，前端不再立刻重试加重限流
+						const 是限流 = result.data && typeof result.data.error === 'string' && (result.data.error.includes('429') || result.data.error.includes('限流'));
+						if (result.res.status >= 500 && attempt < 2 && !是限流) continue;
 						break;
 					} catch (e) {
 						if (attempt >= 2) throw e;
