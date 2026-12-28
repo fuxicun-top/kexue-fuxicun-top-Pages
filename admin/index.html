@@ -19067,6 +19067,13 @@
 				</div>
 			</div>
 
+			<style>
+				.warp-item{border:1px solid var(--border-color,#ddd);border-radius:10px;padding:12px;margin-bottom:10px;}
+				.warp-item-info{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;}
+				.warp-item-actions{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px;}
+				.warp-item-actions .btn{width:100%;height:100%;white-space:nowrap;text-align:center;}
+				@media (max-width:640px){.warp-item-actions{grid-template-columns:repeat(2,1fr);}}
+			</style>
 			<!-- Warp 配置模块 -->
 			<div class="module collapsed" id="warpModule">
 				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this); loadWarpList();">
@@ -34977,16 +34984,16 @@
 			box.innerHTML = warpItems.map(function (item, idx) {
 				const reserved = Array.isArray(item.reserved) ? item.reserved.join(', ') : '';
 				const time = item.createdAt ? new Date(item.createdAt).toLocaleString('zh-CN') : '';
-				return '<div style="border:1px solid var(--border-color, #ddd); border-radius:10px; padding:12px; margin-bottom:10px;">'
-					+ '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between;">'
+				return '<div class="warp-item">'
+					+ '<div class="warp-item-info">'
 					+ '<strong>第 ' + (idx + 1) + ' 条</strong><span>' + warpEscapeHtml(time) + '</span>'
-					+ '<span>reserved: [' + warpEscapeHtml(reserved) + ']</span>'
-					+ '<span style="display:flex; gap:8px; flex-wrap:wrap;">'
+					+ '<span>reserved: [' + warpEscapeHtml(reserved) + ']</span></div>'
+					+ '<div class="warp-item-actions">'
 					+ '<button type="button" class="btn btn-primary" onclick="copyWarpLink(\'' + warpEscapeHtml(item.id) + '\')">复制节点链接</button>'
 					+ '<button type="button" class="btn" onclick="copyWarpConf(\'' + warpEscapeHtml(item.id) + '\')">复制配置</button>'
 					+ '<button type="button" class="btn" onclick="downloadWarpConf(\'' + warpEscapeHtml(item.id) + '\')">下载 .conf</button>'
 					+ '<button type="button" class="btn btn-danger" onclick="deleteWarp(\'' + warpEscapeHtml(item.id) + '\')">删除</button>'
-					+ '</span></div></div>';
+					+ '</div></div>';
 			}).join('');
 		}
 		async function loadWarpList(force) {
@@ -35037,8 +35044,19 @@
 			btn.disabled = true;
 			const oldText = btn.textContent;
 			btn.textContent = '生成中…';
+			// 幂等标识：自动重试复用同一 requestId，服务端据此防重复生成
+			const requestId = 'warp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+			const doGenerate = () => fetchAdminJson('/admin/warp/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: count, requestId: requestId }) });
 			try {
-				const { res, data } = await fetchAdminJson('/admin/warp/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: count }) });
+				let result;
+				try { result = await doGenerate(); }
+				catch (firstError) {
+					// 非 JSON/网络错误多为访问路径偶发，自动重试一次（同一 requestId 防重复）
+					btn.textContent = '生成中…（重试）';
+					await new Promise(r => setTimeout(r, 1000));
+					result = await doGenerate();
+				}
+				const { res, data } = result;
 				if (!res.ok || !data.success) throw new Error(data.error || '生成失败');
 				warpItems = data.data || [];
 				syncWarpSettings(data.settings);
