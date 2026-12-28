@@ -2448,12 +2448,7 @@
 		.version-deploy-list {
 			display: grid;
 			grid-template-columns: 1fr;
-			gap: 0;
-			border: 1px solid var(--vp-dep-line);
-			border-radius: 13px;
-			overflow: hidden;
-			background: var(--vp-dep-bg);
-			box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
+			gap: 10px;
 		}
 
 		.version-info-actions .btn-version-copy,
@@ -2462,11 +2457,11 @@
 			align-items: center;
 			gap: 11px;
 			width: 100%;
-			padding: 10px 13px;
-			border: 0;
-			border-top: 1px solid var(--vp-dep-line);
-			border-radius: 0;
-			background: transparent;
+			padding: 12px 14px;
+			border: 1px solid var(--vp-dep-line);
+			border-radius: 13px;
+			background: var(--vp-dep-bg);
+			box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
 			box-shadow: none;
 			font-family: inherit;
 			font-size: 13.5px;
@@ -2479,9 +2474,7 @@
 			transition: background 0.16s ease;
 		}
 
-		.version-info-actions .btn-version-copy:first-child {
-			border-top: 0
-		}
+
 
 		/* 下载进行中：保留占位，视觉降权，避免重复触发 */
 		.version-info-actions .btn-version-download:disabled {
