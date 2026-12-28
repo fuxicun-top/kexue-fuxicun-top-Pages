@@ -36348,13 +36348,89 @@
 			}
 		}
 
+		// UUID 彩蛋触发：快速连点标签/输入框计数（间隔>1000ms 或停顿1400ms 重置），
+		// 第4次起喷礼物喷泉，第10次发射火箭烟花；长按360ms后每120ms计一次，到16次发射火箭。
+		// 输入框只读不影响编辑；复制只在连点序列第一次触发，避免连点时 toast 刷屏。
+		let uuidEasterSuppressClickUntil = 0;
+
+		function handleNodeUUIDEasterTap(clientX, clientY, fallbackEl, targetCount) {
+			const now = Date.now();
+			if (uuidEasterLastClickAt && now - uuidEasterLastClickAt > UUID_EASTER_MAX_INTERVAL) {
+				resetNodeUUIDEasterCount();
+			}
+			uuidEasterClickCount += 1;
+			uuidEasterLastClickAt = now;
+			if (uuidEasterResetTimer) clearTimeout(uuidEasterResetTimer);
+			uuidEasterResetTimer = setTimeout(resetNodeUUIDEasterCount, UUID_EASTER_RESET_DELAY);
+			if (uuidEasterClickCount >= targetCount) {
+				showNodeUUIDRocketFirework(clientX, clientY, fallbackEl);
+				resetNodeUUIDEasterCount();
+				return true;
+			}
+			if (uuidEasterClickCount >= UUID_EASTER_HINT_START) {
+				showNodeUUIDGiftFountain(clientX, clientY, fallbackEl);
+			}
+			return false;
+		}
+
 		function initNodeUUIDEasterEgg() {
 			const nodeUUIDInput = document.getElementById('nodeUUID');
 			if (!nodeUUIDInput) {
 				return;
 			}
-			nodeUUIDInput.addEventListener('click', () => {
-				copyNodeUUIDValue(nodeUUIDInput);
+			const nodeUUIDLabel = document.querySelector('label[for="nodeUUID"]');
+
+			const startLongPress = (event, fallbackEl) => {
+				if (uuidEasterActivePointerId !== null) return;
+				uuidEasterActivePointerId = event.pointerId;
+				uuidEasterPointerX = event.clientX;
+				uuidEasterPointerY = event.clientY;
+				uuidEasterLongPressDelayTimer = setTimeout(() => {
+					uuidEasterLongPressMode = true;
+					uuidEasterLongPressIntervalTimer = setInterval(() => {
+						const done = handleNodeUUIDEasterTap(uuidEasterPointerX, uuidEasterPointerY, fallbackEl, UUID_EASTER_LONG_PRESS_TARGET_COUNT);
+						if (done) {
+							uuidEasterSuppressClickUntil = Date.now() + 500;
+							stopNodeUUIDLongPress();
+						}
+					}, UUID_EASTER_LONG_PRESS_INTERVAL);
+				}, UUID_EASTER_LONG_PRESS_DELAY);
+			};
+			const cancelLongPress = (event) => {
+				if (event && uuidEasterActivePointerId !== null && event.pointerId !== uuidEasterActivePointerId) return;
+				if (uuidEasterLongPressMode) uuidEasterSuppressClickUntil = Date.now() + 500;
+				stopNodeUUIDLongPress();
+			};
+			const moveLongPress = (event) => {
+				if (uuidEasterActivePointerId === null || event.pointerId !== uuidEasterActivePointerId) return;
+				// 移动超过10px视为滚动/拖动，取消长按防误触
+				if (Math.hypot(event.clientX - uuidEasterPointerX, event.clientY - uuidEasterPointerY) > 10) {
+					cancelLongPress(event);
+				}
+			};
+
+			[nodeUUIDInput, nodeUUIDLabel].forEach((el) => {
+				if (!el) return;
+				el.addEventListener('pointerdown', (event) => startLongPress(event, el));
+				el.addEventListener('pointerup', cancelLongPress);
+				el.addEventListener('pointercancel', cancelLongPress);
+				el.addEventListener('pointerleave', cancelLongPress);
+				el.addEventListener('pointermove', moveLongPress);
+			});
+
+			if (nodeUUIDLabel) {
+				nodeUUIDLabel.addEventListener('click', (event) => {
+					event.preventDefault(); // 阻止标签把点击转发给输入框触发复制/聚焦
+					if (Date.now() < uuidEasterSuppressClickUntil) return;
+					handleNodeUUIDEasterTap(event.clientX, event.clientY, nodeUUIDLabel, UUID_EASTER_CLICK_TARGET_COUNT);
+				});
+			}
+			nodeUUIDInput.addEventListener('click', (event) => {
+				if (Date.now() < uuidEasterSuppressClickUntil) return;
+				const isFirstTap = uuidEasterClickCount === 0 || (uuidEasterLastClickAt && Date.now() - uuidEasterLastClickAt > UUID_EASTER_MAX_INTERVAL);
+				handleNodeUUIDEasterTap(event.clientX, event.clientY, nodeUUIDInput, UUID_EASTER_CLICK_TARGET_COUNT);
+				// 连点序列第一次才复制，后续连点只计彩蛋不刷 toast
+				if (isFirstTap) copyNodeUUIDValue(nodeUUIDInput);
 			});
 		}
 		// 日志类型翻译
