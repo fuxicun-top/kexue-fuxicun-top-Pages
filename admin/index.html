@@ -34927,19 +34927,35 @@
 
 
 		// ==================== Warp 配置 ====================
-		// 后台接口统一 JSON 读取：非 JSON 响应（登录过期跳登录页、Worker 版本过旧落静态页等）给中文提示，不把英文原始报错抛给用户
+		// 后台接口统一 JSON 读取：非 JSON 响应给中文提示并附故障定位诊断（状态码/页面标题/疑似原因），完整诊断进 console.warn
+		function diagnoseAdminHtmlResponse(res, contentType, text) {
+			const head = String(text || '').slice(0, 300);
+			const titleMatch = head.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+			const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+			const haystack = (title + ' ' + head).toLowerCase();
+			let reason;
+			if (title.includes('登录') || haystack.includes('/login') || head.includes('登录设置页面')) reason = '疑似登录已过期，请重新登录后台';
+			else if (haystack.includes('attention required') || haystack.includes('just a moment') || haystack.includes('challenge') || haystack.includes('cf-chl') || haystack.includes('verify you are human')) reason = '疑似被 Cloudflare 安全拦截/挑战';
+			else if (res.status >= 500 || /error\s*52\d/i.test(title + ' ' + head)) reason = '疑似源站/边缘故障（5xx），请稍后再试';
+			else if (haystack.includes('cloudflare')) reason = '疑似被 Cloudflare 安全拦截';
+			else reason = '未知 HTML 响应（可能是 Worker 版本过旧落到静态页）';
+			let finalPath = '';
+			try { finalPath = new URL(res.url).pathname; } catch (e) {}
+			const diag = '状态 ' + res.status + (finalPath ? '，最终路径 ' + finalPath : '') + (title ? '，页面标题：' + title : '，无页面标题') + '，' + reason;
+			console.warn('[后台接口诊断]', { status: res.status, contentType: contentType, finalUrl: res.url || '', title: title, reason: reason, head: head });
+			return diag;
+		}
 		async function fetchAdminJson(url, options) {
 			const res = await fetch(url, options);
 			const contentType = (res.headers.get('content-type') || '').toLowerCase();
+			const text = await res.text();
 			if (!contentType.includes('application/json')) {
-				console.warn('[后台接口] 非 JSON 响应', url, res.status, contentType);
-				throw new Error('接口返回异常（可能是登录已过期或 Worker 版本过旧），请重新登录后台后再试；若仍失败请确认已部署最新版 Worker');
+				throw new Error('接口返回异常（' + diagnoseAdminHtmlResponse(res, contentType, text) + '）');
 			}
 			let data;
-			try { data = await res.json(); }
+			try { data = JSON.parse(text); }
 			catch (e) {
-				console.warn('[后台接口] JSON 解析失败', url, e);
-				throw new Error('接口返回异常（可能是登录已过期或 Worker 版本过旧），请重新登录后台后再试；若仍失败请确认已部署最新版 Worker');
+				throw new Error('接口返回异常（' + diagnoseAdminHtmlResponse(res, contentType, text) + '）');
 			}
 			return { res: res, data: data };
 		}
