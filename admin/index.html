@@ -19053,7 +19053,7 @@
 			<!-- 首页信息管理模块 -->
 			<div class="module collapsed advanced-module" id="grzyModule">
 				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this)">
-					<span class="module-label">🏠 首页信息管理</span>
+					<span class="module-icon module-icon--home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span><span class="module-label">首页信息管理</span>
 					<svg class="collapse-icon" viewBox="0 0 24 24">
 						<path d="M7 10l5 5 5-5z" />
 					</svg>
@@ -19157,7 +19157,7 @@
 			<!-- Warp 配置模块 -->
 			<div class="module collapsed" id="warpModule">
 				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this); loadWarpList();">
-					<span class="module-label">🌀 Warp 配置</span>
+					<span class="module-icon module-icon--warp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a15 15 0 010 18M3 12h18"/></svg></span><span class="module-label">Warp 配置</span>
 					<svg class="collapse-icon" viewBox="0 0 24 24">
 						<path d="M7 10l5 5 5-5z" />
 					</svg>
@@ -19628,7 +19628,7 @@
 							<path d="M12 15.5v1.9" />
 						</svg>
 					</span>
-					<span class="module-label">Encrypted Client Hello</span>
+					<span class="module-label">ECH 加密客户端问候</span>
 					<svg class="collapse-icon" viewBox="0 0 24 24">
 						<path d="M7 10l5 5 5-5z" />
 					</svg>
@@ -19657,11 +19657,11 @@
 						</div>
 					</div>
 
-					<div class="form-group" id="echDNSGroup" title="用于获取 EchConfig 的DNS服务"
+					<div class="form-group" id="echDNSGroup" title="用于获取 ECHConfig 的DNS服务"
 						style="display: none; align-items: start;">
-						<label for="echDNSInput" style="padding-top: 10px;">EchConfig DNS服务</label>
+						<label for="echDNSInput" style="padding-top: 10px;">ECHConfig DNS服务</label>
 						<div class="ech-picker-box">
-							<input type="text" id="echDNSInput" title="EchConfig DNS服务"
+							<input type="text" id="echDNSInput" title="ECHConfig DNS服务"
 								placeholder="udp://... 或 https://..." autocomplete="off" spellcheck="false"
 								oninput="onEchDNSInput()" onchange="onEchDNSInput()">
 							<button type="button" class="proxyip-picker-trigger" id="echDNSPresetTrigger"
@@ -19674,18 +19674,18 @@
 								</svg>
 							</button>
 							<div class="proxyip-picker-panel" id="echDNSPresetPanel" role="listbox"
-								aria-label="选择 EchConfig DNS 服务"></div>
+								aria-label="选择 ECHConfig DNS 服务"></div>
 						</div>
 						<input type="hidden" id="echDNSValue">
 					</div>
 
 					<div class="form-group" id="echSNIGroup"
-						title="用于解析 EchConfig 的域名，并非ECH伪装域名！CF ECH伪装域名均为 cloudflare-ech.com ！！！"
+						title="用于解析 ECHConfig 的域名，并非ECH伪装域名！CF ECH伪装域名均为 cloudflare-ech.com ！！！"
 						style="display: none; align-items: start;">
-						<label for="echSNIInput" style="padding-top: 10px;">EchConfig 解析域名</label>
+						<label for="echSNIInput" style="padding-top: 10px;">ECHConfig 解析域名</label>
 						<div class="ech-picker-box">
-							<input type="text" id="echSNIInput" class="ech-auto-mode" title="EchConfig 解析域名"
-								placeholder="自动获取（使用节点的伪装域名解析 EchConfig）" autocomplete="off" spellcheck="false"
+							<input type="text" id="echSNIInput" class="ech-auto-mode" title="ECHConfig 解析域名"
+								placeholder="自动获取（使用节点的伪装域名解析 ECHConfig）" autocomplete="off" spellcheck="false"
 								oninput="onEchSNIInput()" onchange="onEchSNIChange()">
 							<button type="button" class="proxyip-picker-trigger" id="echSNIPresetTrigger"
 								aria-haspopup="listbox" aria-expanded="false" aria-controls="echSNIPresetPanel"
@@ -19697,7 +19697,7 @@
 								</svg>
 							</button>
 							<div class="proxyip-picker-panel" id="echSNIPresetPanel" role="listbox"
-								aria-label="选择 EchConfig 解析域名"></div>
+								aria-label="选择 ECHConfig 解析域名"></div>
 						</div>
 						<input type="hidden" id="echSNIValue">
 					</div>
@@ -22979,7 +22979,27 @@
 						width: 100%
 					}
 				}
-			</style>
+			
+/* 样式一致性优化 */
+.btn-danger{background:linear-gradient(135deg,#ef4444,#dc2626)!important;color:#fff!important;box-shadow:0 4px 14px rgba(220,38,38,.35)!important;border:none!important}
+.btn-danger:hover{filter:brightness(1.08)}
+select{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23888' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;padding-right:38px!important}
+a{color:#f97316}
+.toast{border-radius:12px!important}
+input:focus,select:focus,textarea:focus{outline-color:#f97316!important;border-color:#f97316!important}
+
+.module-icon--home{color:#f97316}.module-icon--warp{color:#0ea5e9}
+#warpIncludeInSub{appearance:none;-webkit-appearance:none;width:18px;height:18px;border-radius:5px;border:2px solid #f97316;cursor:pointer;position:relative;flex:none}
+#warpIncludeInSub:checked{background:linear-gradient(135deg,#fb923c,#f97316)}
+#warpIncludeInSub:checked::after{content:"✓";color:#fff;font-size:13px;position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+#warpCount{border-radius:10px;padding:9px 10px;font-size:14px}
+/* 按钮颜色成体系：配置类紫、测试优选类绿、二维码分享类青、主操作橙、次操作灰、危险红 */
+.btn-notification-config,.btn-search-proxy,.btn-xmux-detail{background:linear-gradient(135deg,#a78bfa,#8b5cf6)!important;color:#fff!important}
+.btn-verify-api,.btn-test-api{background:linear-gradient(135deg,#34d399,#10b981)!important;color:#fff!important}
+.btn-qrcode{background:linear-gradient(135deg,#22d3ee,#0891b2)!important;color:#fff!important}
+.btn{border-radius:12px}
+.modal-close{border-radius:10px}
+</style>
 		</head>
 
 		<body>
@@ -26419,7 +26439,7 @@
 					</details>
 
 					<details class="acc">
-						<summary>这里要填的「EchConfig 解析域名」，和节点域名是一回事吗？</summary>
+						<summary>这里要填的「ECHConfig 解析域名」，和节点域名是一回事吗？</summary>
 						<div class="acc-body">
 							<p>不是。用一句话区分：<b>一个是去取钥匙，一个是给信封上锁。</b></p>
 							<p>客户端得先找一个域名，问它要一份「钥匙」（ECHConfig），才有力气把地址加密。个别地区会把这个取钥匙的请求掐掉，所以可以换
@@ -30860,7 +30880,7 @@
 						value: '__AUTO__',
 						name: '自动获取',
 						flag: '🔄',
-						desc: '使用节点的伪装域名解析 EchConfig',
+						desc: '使用节点的伪装域名解析 ECHConfig',
 						descAsNote: true
 					},
 					{ value: 'cloudflare-ech.com', name: 'Cloudflare ECH 域名', flag: '🌐', recommended: true }
@@ -30882,11 +30902,11 @@
 			}
 		];
 
-		const ECH_SNI_PANEL_FOOT = '此处域名仅用于解析 EchConfig，并非 ECH 伪装域名。';
+		const ECH_SNI_PANEL_FOOT = '此处域名仅用于解析 ECHConfig，并非 ECH 伪装域名。';
 
 		// 「自动获取」的语义 = 文本框为空（隐藏域写 ''，保存时由 saveEch 转成 null）
 		const ECH_SNI_AUTO_VALUE = '__AUTO__';
-		const ECH_SNI_AUTO_PLACEHOLDER = '自动获取（使用节点的伪装域名解析 EchConfig）';
+		const ECH_SNI_AUTO_PLACEHOLDER = '自动获取（使用节点的伪装域名解析 ECHConfig）';
 		const ECH_SNI_DEFAULT_PLACEHOLDER = 'cloudflare-ech.com';
 		// 国内 DNS 与「自动获取」解析域名冲突时改用的兜底域名
 		const ECH_DOMESTIC_DNS_FALLBACK_SNI = 'cloudflare-ech.com';
@@ -30908,7 +30928,7 @@
 			return null;
 		}
 
-		// 当前 EchConfig DNS 服务的地区；自定义值/空值返回 null（与旧 select 的 data-region 行为一致）
+		// 当前 ECHConfig DNS 服务的地区；自定义值/空值返回 null（与旧 select 的 data-region 行为一致）
 		function getEchDNSRegion(value) {
 			const matched = findEchPreset(ECH_DNS_PRESET_GROUPS, value);
 			return matched ? matched.region : null;
@@ -31018,7 +31038,7 @@
 			});
 		}
 
-		// 写入 EchConfig DNS 值：文本框、隐藏域、面板选中态收敛到这一处，避免多处改状态造成漂移
+		// 写入 ECHConfig DNS 值：文本框、隐藏域、面板选中态收敛到这一处，避免多处改状态造成漂移
 		function setEchDNSFieldValue(value, opts) {
 			const options = opts || {};
 			const inputEl = document.getElementById('echDNSInput');
@@ -31066,7 +31086,7 @@
 			return text.trim();
 		}
 
-		// 写入 EchConfig 解析域名：空值即「自动获取」（隐藏域写 ''，保存时由 saveEch 转成 null）
+		// 写入 ECHConfig 解析域名：空值即「自动获取」（隐藏域写 ''，保存时由 saveEch 转成 null）
 		function setEchSNIFieldValue(value, opts) {
 			const options = opts || {};
 			const inputEl = document.getElementById('echSNIInput');
@@ -31094,14 +31114,14 @@
 			return next;
 		}
 
-		// EchConfig DNS服务 文本框输入（可自由输入任意 udp:// / https:// 地址）
+		// ECHConfig DNS服务 文本框输入（可自由输入任意 udp:// / https:// 地址）
 		function onEchDNSInput() {
 			const inputEl = document.getElementById('echDNSInput');
 			if (!inputEl) return;
 			setEchDNSFieldValue(inputEl.value);
 		}
 
-		// EchConfig 解析域名 文本框输入；清空即回到「自动获取」（手动清空不弹提示）
+		// ECHConfig 解析域名 文本框输入；清空即回到「自动获取」（手动清空不弹提示）
 		function onEchSNIInput() {
 			const inputEl = document.getElementById('echSNIInput');
 			if (!inputEl) return;
