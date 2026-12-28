@@ -18862,6 +18862,15 @@ html.dark-mode #warpCount{background:#2a2118;color:#fed7aa}
 .btn-qrcode,.btn-uuid-copy,.btn-all-logs,.btn-version-changelog{background:linear-gradient(135deg,#22d3ee,#0891b2)!important;color:#fff!important}
 .btn-ech-disable,.btn-hosts-warning,.btn-local-warning{background:linear-gradient(135deg,#fbbf24,#f59e0b)!important;color:#fff!important}
 .btn-ech-option{background:linear-gradient(135deg,#a78bfa,#8b5cf6)!important;color:#fff!important}.btn-mode-toggle{background:linear-gradient(135deg,#4b5563,#374151)!important;color:#fff!important}
+
+/* 六色修正：禁用态与弹窗专属设计不被覆盖 */
+.btn:disabled,.btn[disabled]{background:linear-gradient(135deg,#d1d5db,#9ca3af)!important;color:#fff!important;opacity:.65;cursor:not-allowed}
+.version-info-footer .btn-version-close,.version-changelog-actions .btn-version-close{background:transparent!important;color:var(--vp-ink-2)!important}
+#authTokenHelpModal[data-mode="customIPs"] .btn-close-modal{background:#2563eb!important;color:#fff!important}
+.echdlg .btn-primary{background:linear-gradient(135deg,#3b82f6,#1d4ed8)!important}
+.btn-uuid-copy[data-phase="ready"]{background:linear-gradient(135deg,#2563eb,#1d4ed8)!important}
+html.dark-mode .btn-secondary{background:var(--input-bg)!important;color:var(--text-primary)!important}
+html.dark-mode .btn-mode-toggle{background:#f3f4f6!important;color:var(--dark-surface)!important}
 </style>
 
 </head>
