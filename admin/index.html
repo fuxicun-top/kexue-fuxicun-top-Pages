@@ -34919,12 +34919,27 @@
 
 
 		// ==================== Warp 配置 ====================
+		// 后台接口统一 JSON 读取：非 JSON 响应（登录过期跳登录页、Worker 版本过旧落静态页等）给中文提示，不把英文原始报错抛给用户
+		async function fetchAdminJson(url, options) {
+			const res = await fetch(url, options);
+			const contentType = (res.headers.get('content-type') || '').toLowerCase();
+			if (!contentType.includes('application/json')) {
+				console.warn('[后台接口] 非 JSON 响应', url, res.status, contentType);
+				throw new Error('接口返回异常（可能是登录已过期或 Worker 版本过旧），请重新登录后台后再试；若仍失败请确认已部署最新版 Worker');
+			}
+			let data;
+			try { data = await res.json(); }
+			catch (e) {
+				console.warn('[后台接口] JSON 解析失败', url, e);
+				throw new Error('接口返回异常（可能是登录已过期或 Worker 版本过旧），请重新登录后台后再试；若仍失败请确认已部署最新版 Worker');
+			}
+			return { res: res, data: data };
+		}
 		async function loadSchemaStatus() {
 			const box = document.getElementById('schemaStatus');
 			if (!box) return;
 			try {
-				const res = await fetch('/admin/schema.json');
-				const data = await res.json();
+				const { data } = await fetchAdminJson('/admin/schema.json');
 				let text = '数据版本：v' + (data.数据版本 ?? '未知') + '（' + (data.已迁移 ? '已完成升级兼容迁移' : '待迁移') + (data.迁移来源 ? '，来源：' + data.迁移来源 : '') + '）；旧配置备份：' + (data.旧配置备份 || '无') + '。升级不会删除或覆盖已有数据，新功能数据首次使用时才创建。';
 				if (data.损坏数据 && data.损坏数据.length) text += ' ⚠️ ' + data.损坏数据.join('；');
 				box.textContent = text;
@@ -34942,8 +34957,7 @@
 			const target = box.checked;
 			box.disabled = true;
 			try {
-				const res = await fetch('/admin/warp/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ includeInSub: target }) });
-				const data = await res.json();
+				const { res, data } = await fetchAdminJson('/admin/warp/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ includeInSub: target }) });
 				if (!res.ok || !data.success) throw new Error(data.error || '保存失败');
 				syncWarpSettings(data.settings);
 				showToast(data.message || '已保存', 'success');
@@ -34978,8 +34992,7 @@
 			if (warpLoaded && !force) return;
 			const status = document.getElementById('warpStatus');
 			try {
-				const res = await fetch('/admin/warp.json');
-				const data = await res.json();
+				const { res, data } = await fetchAdminJson('/admin/warp.json');
 				if (!res.ok || !data.success) throw new Error(data.error || '加载失败');
 				warpItems = data.data || [];
 				syncWarpSettings(data.settings);
@@ -34999,8 +35012,7 @@
 			const oldText = btn.textContent;
 			btn.textContent = '生成中…';
 			try {
-				const res = await fetch('/admin/warp/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: count }) });
-				const data = await res.json();
+				const { res, data } = await fetchAdminJson('/admin/warp/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: count }) });
 				if (!res.ok || !data.success) throw new Error(data.error || '生成失败');
 				warpItems = data.data || [];
 				syncWarpSettings(data.settings);
@@ -35065,8 +35077,7 @@
 		async function deleteWarp(id) {
 			if (!confirm('确定删除这条 Warp 配置？只删本地记录，不注销 Warp 设备。')) return;
 			try {
-				const res = await fetch('/admin/warp/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) });
-				const data = await res.json();
+				const { res, data } = await fetchAdminJson('/admin/warp/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) });
 				if (!res.ok || !data.success) throw new Error(data.error || '删除失败');
 				warpItems = data.data || [];
 				syncWarpSettings(data.settings);
@@ -35078,8 +35089,7 @@
 			if (!warpItems.length) { showToast('暂无可清空的配置', 'warning'); return; }
 			if (!confirm('确定清空全部 Warp 配置？只删本地记录，不注销 Warp 设备。')) return;
 			try {
-				const res = await fetch('/admin/warp/clear', { method: 'POST' });
-				const data = await res.json();
+				const { res, data } = await fetchAdminJson('/admin/warp/clear', { method: 'POST' });
 				if (!res.ok || !data.success) throw new Error(data.error || '清空失败');
 				warpItems = [];
 				renderWarpList();
