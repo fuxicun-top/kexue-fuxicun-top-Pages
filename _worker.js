@@ -5,7 +5,7 @@ const 正式Pages静态页面 = 'https://fuxicun-top.github.io/kexue-fuxicun-top
 // 测试域名自动走 test 分支静态页（固定提交避免分支缓存）；正式域名走 GitHub Pages。
 // 同一份 _worker.js/worker.js 可直接部署测试与正式，合并 main 时无需改静态地址。
 // test 分支静态文件更新后，把下面固定提交号改成最新静态提交即可。
-const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/8699b7dad1f239d15da18b5e8c7db05e5302aea1';
+const 测试Pages静态页面 = 'https://rawcdn.githack.com/fuxicun-top/kexue-fuxicun-top-Pages/436c7d3e609cdf785af73165c56e8230e14e1506';
 const EDT_版本号 = Number(String(Version).replace(/\D+/g, ''));
 function 获取Pages静态页面(url, env) {
 	if (env && env.PAGES_STATIC_URL) return String(env.PAGES_STATIC_URL).replace(/\/$/, '');
@@ -7909,16 +7909,27 @@ function warp注入Singbox(jsonText, items) {
 		return JSON.stringify(config, null, 2);
 	} catch (e) { return jsonText; }
 }
-async function warp注册一条() {
-	// 注册接口偶发耗时/连接异常会导致边缘 502，内置重试 3 次（每次换新密钥对），间隔递增
-	let 最后错误 = null;
-	for (let 尝试 = 1; 尝试 <= 3; 尝试++) {
+async function warp注册一条(截止时间) {
+	// 普通失败（网络/超时/5xx）短间隔重试 3 次；429 限流则长等待 8 秒再重试，最多重试 2 次，
+	// 短间隔硬重试只会加重限流。截止时间为批量生成的总时长软上限，避免 10 条无限拉长。
+	let 普通失败 = 0, 限流重试 = 0;
+	while (true) {
 		try { return await warp注册一次(); } catch (e) {
-			最后错误 = e;
-			if (尝试 < 3) await new Promise(r => setTimeout(r, 尝试 * 500));
+			if (e && e.status === 429) {
+				if (限流重试 >= 2 || (截止时间 && Date.now() + 8000 > 截止时间)) {
+					const 错误 = new Error('Warp 注册接口返回状态 429（触发限流），等待重试后仍被限流，请稍后再补生成');
+					错误.status = 429; 错误.rateLimited = true;
+					throw 错误;
+				}
+				限流重试++;
+				await new Promise(r => setTimeout(r, 8000));
+			} else {
+				普通失败++;
+				if (普通失败 >= 3) throw new Error('Warp 注册连续 3 次失败：' + (e ? e.message : '未知错误'));
+				await new Promise(r => setTimeout(r, 普通失败 * 500));
+			}
 		}
 	}
-	throw new Error('Warp 注册连续 3 次失败：' + (最后错误 ? 最后错误.message : '未知错误'));
 }
 async function warp注册一次() {
 	const privateKeyBytes = crypto.getRandomValues(new Uint8Array(32));
@@ -7950,7 +7961,9 @@ async function warp注册一次() {
 	}
 	if (!resp.ok) {
 		const 详情 = await resp.text().catch(() => '');
-		throw new Error('Warp 注册接口返回状态 ' + resp.status + (resp.status === 429 ? '（疑似触发限流）' : '（可能接口变更或临时故障）') + (详情 ? '：' + 详情.slice(0, 120) : '') + '，请稍后再试');
+		const 错误 = new Error('Warp 注册接口返回状态 ' + resp.status + (resp.status === 429 ? '（疑似触发限流）' : '（可能接口变更或临时故障）') + (详情 ? '：' + 详情.slice(0, 120) : '') + '，请稍后再试');
+		错误.status = resp.status;
+		throw 错误;
 	}
 	const data = await resp.json().catch(() => { throw new Error('Warp 注册接口返回非 JSON 数据（状态 ' + resp.status + '），可能接口已变更'); });
 	const cfg = data && data.config;
@@ -7999,18 +8012,26 @@ async function warp处理请求(request, env, 访问路径) {
 				return warpJSON响应({ success: true, message: 数据.lastRequest.message || '已生成', generated: 数据.lastRequest.generated || 0, settings: 数据.settings, data: 带配置(数据) });
 			}
 			const generated = [];
-			let failError = null;
+			let failError = null, 被限流 = false;
+			// 批量限流优化：每条间隔约 2 秒注册（实测连发 3 条后易触发 429）；
+			// 总时长软上限约 55 秒，10 条最坏也控制在约 1 分钟内，超限保留已生成并提示稍后补
+			const 截止时间 = Date.now() + 55000;
 			for (let i = 0; i < count; i++) {
+				if (i > 0) await new Promise(r => setTimeout(r, 2000));
 				try {
-					const item = await warp注册一条();
+					const item = await warp注册一条(截止时间);
 					数据.items.push(item);
 					generated.push(item);
 				} catch (e) {
 					failError = e.message;
+					被限流 = !!(e && e.rateLimited);
 					break;
 				}
 			}
-			const 结果消息 = failError ? ('已生成 ' + generated.length + ' 条，其余失败：' + failError) : ('已生成 ' + generated.length + ' 条 Warp 配置');
+			const 剩余 = count - generated.length;
+			const 结果消息 = !failError ? ('已生成 ' + generated.length + ' 条 Warp 配置')
+				: 被限流 ? ('已生成 ' + generated.length + ' 条并已保存，剩余 ' + 剩余 + ' 条因注册接口限流（429）未生成，建议稍后再补生成剩余条数')
+				: ('已生成 ' + generated.length + ' 条，其余 ' + 剩余 + ' 条失败：' + failError);
 			if (generated.length > 0) {
 				if (requestId) 数据.lastRequest = { id: requestId, generated: generated.length, message: 结果消息, at: new Date().toISOString() };
 				await warp保存数据(env, 数据);
@@ -8020,6 +8041,8 @@ async function warp处理请求(request, env, 访问路径) {
 				success: true,
 				message: 结果消息,
 				generated: generated.length,
+				requested: count,
+				remaining: 剩余,
 				settings: 数据.settings,
 				data: 带配置(数据)
 			});
