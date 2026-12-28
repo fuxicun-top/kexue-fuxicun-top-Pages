@@ -19088,6 +19088,7 @@
 						<label for="warpCount">生成条数</label>
 						<input type="number" id="warpCount" min="1" max="10" step="1" value="1" style="width:80px;">
 						<button type="button" class="btn btn-primary" id="warpGenerateBtn" onclick="generateWarp()">生成 Warp 配置</button>
+						<button type="button" class="btn" id="warpRefreshBtn" onclick="refreshWarpList()">刷新列表</button>
 						<button type="button" class="btn btn-danger" id="warpClearBtn" onclick="clearWarp()">清空全部</button>
 					</div>
 					<div id="warpStatus" style="margin-bottom:12px;"></div>
@@ -34989,7 +34990,7 @@
 			}).join('');
 		}
 		async function loadWarpList(force) {
-			if (warpLoaded && !force) return;
+			if (warpLoaded && !force) return true;
 			const status = document.getElementById('warpStatus');
 			try {
 				const { res, data } = await fetchAdminJson('/admin/warp.json');
@@ -34998,10 +34999,35 @@
 				syncWarpSettings(data.settings);
 				warpLoaded = true;
 				renderWarpList();
+				return true;
 			} catch (e) {
 				if (status) status.textContent = 'Warp 配置加载失败：' + e.message;
+				return false;
 			}
 		}
+		let warpRefreshing = false;
+		async function refreshWarpList() {
+			if (warpRefreshing) return;
+			warpRefreshing = true;
+			const btn = document.getElementById('warpRefreshBtn');
+			const oldText = btn ? btn.textContent : '';
+			if (btn) { btn.disabled = true; btn.textContent = '刷新中…'; }
+			try {
+				const ok = await loadWarpList(true);
+				if (ok) showToast('Warp 列表已刷新，共 ' + warpItems.length + ' 条', 'success');
+				else showToast('Warp 列表刷新失败，请稍后再试', 'error');
+			} finally {
+				warpRefreshing = false;
+				if (btn) { btn.disabled = false; btn.textContent = oldText; }
+			}
+		}
+		// 切回标签页时若 Warp 模块展开着，自动刷新一次（手机生成、电脑查看不用手动刷网页）；收起时不发请求
+		document.addEventListener('visibilitychange', function () {
+			if (document.visibilityState !== 'visible') return;
+			const module = document.getElementById('warpModule');
+			if (!module || module.classList.contains('collapsed')) return;
+			loadWarpList(true);
+		});
 		async function generateWarp() {
 			const input = document.getElementById('warpCount');
 			const btn = document.getElementById('warpGenerateBtn');
