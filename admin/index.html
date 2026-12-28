@@ -35181,6 +35181,11 @@
 			});
 
 			if (isFirstVisit) saveModuleStates();
+
+			// 状态恢复为展开时也要加载 Warp 列表（自动加载原本只绑在 toggle 展开动作上，
+			// 刷新网页后模块按记忆展开但列表空白）；warpLoaded 守卫防重复请求
+			const warpModule = document.getElementById('warpModule');
+			if (warpModule && !warpModule.classList.contains('collapsed')) loadWarpList();
 		}
 
 		async function refreshConfig() {
