@@ -18772,6 +18772,8 @@
 				</div>
 			</div>
 
+			<div id="schemaStatus" style="margin:0 0 12px; font-size:13px; opacity:.85; line-height:1.7;"></div>
+
 			<!-- Warp 配置模块 -->
 			<div class="module collapsed" id="warpModule">
 				<div class="module-title" role="button" tabindex="0" aria-expanded="false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" onclick="toggleModule(this); loadWarpList();">
@@ -35031,6 +35033,19 @@
 
 
 		// ==================== Warp 配置 ====================
+		async function loadSchemaStatus() {
+			const box = document.getElementById('schemaStatus');
+			if (!box) return;
+			try {
+				const res = await fetch('/admin/schema.json');
+				const data = await res.json();
+				let text = '数据版本：v' + (data.数据版本 ?? '未知') + '（' + (data.已迁移 ? '已完成升级兼容迁移' : '待迁移') + (data.迁移来源 ? '，来源：' + data.迁移来源 : '') + '）；旧配置备份：' + (data.旧配置备份 || '无') + '。升级不会删除或覆盖已有数据，新功能数据首次使用时才创建。';
+				if (data.损坏数据 && data.损坏数据.length) text += ' ⚠️ ' + data.损坏数据.join('；');
+				box.textContent = text;
+			} catch (e) { box.textContent = '数据版本状态读取失败，不影响使用。'; }
+		}
+		document.addEventListener('DOMContentLoaded', loadSchemaStatus);
+
 		let warpItems = [];
 		let warpLoaded = false;
 		function syncWarpSettings(settings) {
