@@ -1,9 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Xiaozhou" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F5F6F8</item>
-        <item name="android:statusBarColor">#1565C0</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
+    <!-- Material 3 浅色主题（参考 v2rayNG/Hiddify 的设计语言，自行配色） -->
+    <style name="Theme.Xiaozhou" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">#0B6E6E</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#C7ECEC</item>
+        <item name="colorOnPrimaryContainer">#00201F</item>
+        <item name="colorSecondary">#1565C0</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#D6E4F7</item>
+        <item name="colorOnSecondaryContainer">#001B3A</item>
+        <item name="colorSurface">#F7FAFA</item>
+        <item name="colorOnSurface">#161D1D</item>
+        <item name="colorSurfaceVariant">#DCE8E7</item>
+        <item name="colorOnSurfaceVariant">#3F4A49</item>
+        <item name="colorOutline">#6F7A79</item>
+        <item name="android:windowBackground">#F2F6F6</item>
+        <item name="android:statusBarColor">#F2F6F6</item>
+        <item name="android:navigationBarColor">#F7FAFA</item>
+        <item name="android:windowLightStatusBar">true</item>
         <item name="android:fontFamily">sans</item>
     </style>
 </resources>

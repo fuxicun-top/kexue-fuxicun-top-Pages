@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material 3 深色主题 -->
+    <style name="Theme.Xiaozhou" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#7FD1CF</item>
+        <item name="colorOnPrimary">#003736</item>
+        <item name="colorPrimaryContainer">#004F4E</item>
+        <item name="colorOnPrimaryContainer">#C7ECEC</item>
+        <item name="colorSecondary">#9CC2F5</item>
+        <item name="colorOnSecondary">#00315F</item>
+        <item name="colorSecondaryContainer">#0D4784</item>
+        <item name="colorOnSecondaryContainer">#D6E4F7</item>
+        <item name="colorSurface">#0E1515</item>
+        <item name="colorOnSurface">#DCE8E7</item>
+        <item name="colorSurfaceVariant">#3F4A49</item>
+        <item name="colorOnSurfaceVariant">#BFC9C8</item>
+        <item name="colorOutline">#899392</item>
+        <item name="android:windowBackground">#0A1010</item>
+        <item name="android:statusBarColor">#0A1010</item>
+        <item name="android:navigationBarColor">#0E1515</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

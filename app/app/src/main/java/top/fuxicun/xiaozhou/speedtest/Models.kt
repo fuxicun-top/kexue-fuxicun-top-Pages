@@ -48,7 +48,13 @@ data class Node(
     var username: String = "",
     var source: String = "",            // 来源订阅名/手动导入
     var lastStableMBps: Double = -1.0,  // 上次稳定平均，用于排序
-    var lastTestAt: Long = 0
+    var lastTestAt: Long = 0,
+    // 连通性测试结果（v1.0.1 新增，旧数据缺字段时为 0=未测）
+    var pingStatus: Int = 0,            // 0未测 1通 2不通
+    var tcpPingMs: Long = 0,            // TCP Ping 耗时，<=0 未测/不通
+    var httpPingMs: Long = 0,           // 真连接延迟，<=0 未测/不通
+    var pingCheckedAt: Long = 0,
+    var pingExitIp: String = ""
 ) {
     fun title(): String = if (name.isNotBlank()) name else "$address:$port"
     fun subtitle(): String {

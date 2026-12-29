@@ -41,26 +41,48 @@ object Core {
             runCatching { marker.writeText(version) }
         }
         Libv2ray.initCoreEnv(assetDir.absolutePath, "")
-        controller = Libv2ray.newCoreController(object : CoreCallbackHandler {
+        controller = newController()
+    }
+
+    private fun newController(): CoreController =
+        Libv2ray.newCoreController(object : CoreCallbackHandler {
             override fun startup(): Long = 0
             override fun shutdown(): Long = 0
-            override fun onEmitStatus(l: Long, s: String?): Long = 0
+            override fun onEmitStatus(l: Long, s: String?): Long {
+                // 核心回调在 Go 线程，只写日志，绝不碰 UI
+                if (!s.isNullOrBlank()) AppLog.run("核心状态[$l] ${s.take(200)}")
+                return 0
+            }
         })
-    }
 
     fun version(): String = runCatching { Libv2ray.checkVersionX() }.getOrDefault("未知")
 
     val isRunning: Boolean
         get() = runCatching { controller?.isRunning == true }.getOrDefault(false)
 
+    @Volatile private var lastStopAt = 0L
+
     /** 启动核心（阻塞，须在后台线程调用）。返回 SOCKS 端口 */
     @Synchronized
     fun start(node: Node, fragmentOn: Boolean, echOn: Boolean): Int {
         stop()
+        // stopLoop 后上游有 socket 泄漏/未完全释放的已知问题，
+        // 重启前留间隔，避免新旧核心端口与连接竞态导致 native 崩溃
+        val sinceStop = System.currentTimeMillis() - lastStopAt
+        if (lastStopAt > 0 && sinceStop < 400) Thread.sleep(400 - sinceStop)
         val port = freePort()
         val config = XrayConfig.build(node, port, fragmentOn, echOn)
         val ctl = controller ?: throw IllegalStateException("核心未初始化")
-        ctl.startLoop(config, 0) // 0 = 无 TUN，仅本地 SOCKS
+        AppLog.run("核心启动 ${node.title()} ${node.endpoint()} ${node.protocol}+${node.network}" +
+            " 分片${if (fragmentOn) "开" else "关"} ECH${if (echOn) "开" else "关"} socks=$port")
+        try {
+            ctl.startLoop(config, 0) // 0 = 无 TUN，仅本地 SOCKS
+        } catch (e: Throwable) {
+            AppLog.run("核心startLoop异常：${e.javaClass.simpleName} ${e.message?.take(160)}")
+            // 控制器状态可能已损坏，重建一个再抛错，下次可重试
+            runCatching { controller = newController() }
+            throw IllegalStateException("核心启动失败：${e.message?.take(160)}")
+        }
         socksPort = port
         // 等 SOCKS 端口可连
         val deadline = System.currentTimeMillis() + 8000
@@ -77,7 +99,13 @@ object Core {
 
     @Synchronized
     fun stop() {
-        runCatching { if (controller?.isRunning == true) controller?.stopLoop() }
+        val wasRunning = runCatching { controller?.isRunning == true }.getOrDefault(false)
+        if (wasRunning) {
+            runCatching { controller?.stopLoop() }
+                .onFailure { AppLog.run("核心stopLoop异常：${it.message?.take(120)}") }
+            AppLog.run("核心已停止")
+            lastStopAt = System.currentTimeMillis()
+        }
         socksPort = 0
     }
 

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_nodes"
+        android:icon="@drawable/ic_nav_nodes"
+        android:title="节点" />
+    <item
+        android:id="@+id/nav_test"
+        android:icon="@drawable/ic_nav_speed"
+        android:title="测速" />
+    <item
+        android:id="@+id/nav_history"
+        android:icon="@drawable/ic_nav_history"
+        android:title="历史" />
+    <item
+        android:id="@+id/nav_settings"
+        android:icon="@drawable/ic_nav_settings"
+        android:title="设置" />
+</menu>
