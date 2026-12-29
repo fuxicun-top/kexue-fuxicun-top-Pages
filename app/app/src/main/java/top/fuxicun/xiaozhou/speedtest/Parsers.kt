@@ -110,9 +110,9 @@ object Parsers {
     private fun applyParams(node: Node, p: Map<String, String>) {
         node.network = normalizeNetwork(p["type"] ?: p["network"] ?: node.network)
         node.security = (p["security"] ?: if (node.protocol == "trojan") "tls" else node.security).lowercase()
-        node.sni = p["sni"] ?: p["peer"] ?: ""
-        node.host = p["host"] ?: ""
-        node.path = p["path"] ?: p["serviceName"]?.let { "" } ?: ""
+        p["sni"]?.let { node.sni = it } ?: p["peer"]?.let { node.sni = it }
+        p["host"]?.let { node.host = it }
+        p["path"]?.let { node.path = it }
         node.grpcServiceName = p["serviceName"] ?: ""
         node.alpn = p["alpn"] ?: ""
         node.fingerprint = p["fp"] ?: p["fingerprint"] ?: ""
