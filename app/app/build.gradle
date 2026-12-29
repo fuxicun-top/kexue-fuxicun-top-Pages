@@ -1,0 +1,80 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// 版本号与 GitHub Release tag 严格对应：tag = app-v<versionName>
+def appVersionName = '1.0.0'
+def appVersionCode = 10000
+
+android {
+    namespace 'top.fuxicun.xiaozhou.speedtest'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'top.fuxicun.xiaozhou.speedtest'
+        minSdk 24
+        targetSdk 34
+        versionCode appVersionCode
+        versionName appVersionName
+        // 用户真机为 arm64；只打包 arm64-v8a 控制体积
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        // 固定简体中文，不跟随系统语言
+        resConfigs 'zh'
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('APP_KEYSTORE_PATH')
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv('APP_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('APP_KEY_ALIAS') ?: 'xiaozhou'
+                keyPassword System.getenv('APP_KEY_PASSWORD') ?: System.getenv('APP_KEYSTORE_PASSWORD')
+                storeType 'PKCS12'
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (System.getenv('APP_KEYSTORE_PATH')) {
+                signingConfig signingConfigs.release
+            } else {
+                // CI 未配置正式签名 secret 时的兜底：debug 签名（CI 每次生成不同，
+                // 无法覆盖更新；正式分发前必须配置 APP_KEYSTORE_* secrets）
+                signingConfig signingConfigs.debug
+            }
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+    packaging {
+        resources {
+            excludes += ['META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/DEPENDENCIES']
+        }
+    }
+}
+
+dependencies {
+    // Xray 核心：2dust/AndroidLibXrayLite v26.12.22（v2rayNG 同款），
+    // CI 构建时下载到 libs/ 并校验 SHA-256，不提交进仓库
+    implementation files('libs/libv2ray.aar')
+    implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'org.yaml:snakeyaml:2.2'
+    testImplementation 'junit:junit:4.13.2'
+}
