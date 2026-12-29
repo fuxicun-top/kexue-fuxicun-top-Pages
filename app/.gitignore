@@ -1,0 +1,7 @@
+build/
+app/build/
+app/libs/*.aar
+.gradle/
+local.properties
+*.keystore
+*.p12
