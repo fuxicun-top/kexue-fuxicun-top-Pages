@@ -80,8 +80,13 @@ export default {
 
 		if (访问路径 === 'api/v1/session' || 访问路径 === 'api/v1/ws' ||
 			(url.pathname === '/' && url.searchParams.has('bridge') && (request.method === 'GET' || request.method === 'HEAD'))) {
-			const SECRET = 'dd' + userID.replace(/-/g, ''), BOOT = await MD5MD5(userID + url.hostname + 加密秘钥);
-			return 飞机票务处理请求(request, SECRET, BOOT);
+			// 智能域名：经 SaaS 中转时中转 Worker 带 X-Original-Host，TG 代理按用户实际访问域名校验，
+			// 任意绑定域名/克隆部署域名都自动可用，无需逐个配置
+			const 原始域名 = (request.headers.get('X-Original-Host') || '').trim().toLowerCase();
+			const 有效域名 = /^[a-z0-9.-]+$/.test(原始域名) ? 原始域名 : url.hostname;
+			const SECRET = 'dd' + userID.replace(/-/g, ''), BOOT = await MD5MD5(userID + 有效域名 + 加密秘钥);
+			const 有效URL = new URL(request.url); 有效URL.hostname = 有效域名;
+			return 飞机票务处理请求(new Request(有效URL.toString(), request), SECRET, BOOT);
 		} else if (访问路径 === 'version') {// 版本信息接口
 			const 请求UUID = (url.searchParams.get('uuid') || '').toLowerCase();
 			if (uuidRegex.test(请求UUID)) {
