@@ -71,4 +71,32 @@ class ConnectivityTest {
         assertEquals(2, skipped)
         assertFalse(hasUntested)
     }
+
+    @Test
+    fun buildBatchInboundsOutboundsRoutingMatch() {
+        val nodes = (0 until 3).map { i ->
+            Node(id = "n$i", name = "n$i", protocol = "vless", network = "ws",
+                security = "tls", address = "1.2.3.$i", port = 443,
+                secret = "uuid-$i", sni = "example.com", host = "example.com", path = "/")
+        }
+        val entries = nodes.mapIndexed { i, n ->
+            XrayConfig.BatchEntry(n, 21000 + i, fragmentOn = false, echOn = false)
+        }
+        val json = com.google.gson.JsonParser.parseString(XrayConfig.buildBatch(entries)).asJsonObject
+        val inbounds = json.getAsJsonArray("inbounds")
+        val outbounds = json.getAsJsonArray("outbounds")
+        val rules = json.getAsJsonObject("routing").getAsJsonArray("rules")
+        assertEquals(3, inbounds.size())
+        // 3 节点出站 + direct + block
+        assertEquals(5, outbounds.size())
+        assertEquals(3, rules.size())
+        for (i in 0 until 3) {
+            assertEquals("in-$i", inbounds[i].asJsonObject.get("tag").asString)
+            assertEquals(21000 + i, inbounds[i].asJsonObject.get("port").asInt)
+            assertEquals("proxy-$i", outbounds[i].asJsonObject.get("tag").asString)
+            val rule = rules[i].asJsonObject
+            assertEquals("in-$i", rule.getAsJsonArray("inboundTag")[0].asString)
+            assertEquals("proxy-$i", rule.get("outboundTag").asString)
+        }
+    }
 }

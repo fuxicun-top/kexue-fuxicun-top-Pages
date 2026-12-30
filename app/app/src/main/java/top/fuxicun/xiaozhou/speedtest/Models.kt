@@ -172,7 +172,8 @@ data class AppSettings(
     var echMode: Int = 0,               // 0 按订阅 1 强制关
     var batchFragmentCompare: Boolean = false,
     var autoCheckUpdate: Boolean = true,
-    var connectivityMode: Int = 0       // 连通性测试模式 0 TCP+真连接 1 仅TCP 2 仅真连接（记住上次选择）
+    var connectivityMode: Int = 0,      // 连通性测试模式 0 TCP+真连接 1 仅TCP 2 仅真连接（记住上次选择）
+    var connectivityConcurrency: Int = 16 // 真连接并发数（单核心多出站，一批并发）
 )
 
 /** 版本号比较：a>b 返回正数 */

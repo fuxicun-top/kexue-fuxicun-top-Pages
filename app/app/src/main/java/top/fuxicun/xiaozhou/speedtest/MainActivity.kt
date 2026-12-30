@@ -1053,9 +1053,11 @@ class MainActivity : AppCompatActivity() {
             runCatching { Core.init(this) }
             var okSoFar = 0
             var failSoFar = 0
+            val pingStartAt = System.currentTimeMillis()
             try {
                 val results = connectivity.batch(
                     queue, mode, settings.fragmentMode, settings.echMode,
+                    concurrency = settings.connectivityConcurrency.coerceIn(1, 32),
                     onStart = { index, total, node ->
                         mainHandler.post {
                             node.liveState = 2
@@ -1081,8 +1083,14 @@ class MainActivity : AppCompatActivity() {
                         }
                         if (result.ok) okSoFar++ else failSoFar++
                         pingProgress.progress = done
+                        val etaSec = if (done in 1 until total) {
+                            val elapsed = (System.currentTimeMillis() - pingStartAt) / 1000.0
+                            (elapsed / done * (total - done)).toInt()
+                        } else 0
                         pingStatusText.text =
-                            "测试连接 $done/$total（通 $okSoFar · 不通 $failSoFar）：${node.title()} " +
+                            "测试连接 $done/$total（通 $okSoFar · 不通 $failSoFar）" +
+                            (if (etaSec > 0) "，预计还需约 ${etaSec} 秒" else "") +
+                            "：${node.title()} " +
                             ConnectivityLogic.gradeText(
                                 if (result.ok) PingStatus.OK else PingStatus.FAIL,
                                 if (result.httpMs > 0) result.httpMs else result.tcpMs
@@ -1614,6 +1622,19 @@ class MainActivity : AppCompatActivity() {
                 batchCap.text.toString().toIntOrNull()?.coerceIn(10, 2000) ?: 50
             store.settings = settings
             toast("已保存")
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(dp(4), dp(6), dp(4), dp(6)) } })
+
+        content.addView(sectionTitle("连通性测试"))
+        content.addView(hint("真连接并发数（单核心多出站并发，默认 16；网络差可调小，机器强可调大，上限 32）。"))
+        val (ccLayout, concurrencyInput) =
+            paramInput("真连接并发数", settings.connectivityConcurrency.toString())
+        content.addView(row(ccLayout))
+        content.addView(tonalButton("保存并发数") {
+            settings.connectivityConcurrency =
+                concurrencyInput.text.toString().toIntOrNull()?.coerceIn(1, 32) ?: 16
+            store.settings = settings
+            toast("已保存，真连接并发 ${settings.connectivityConcurrency}")
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6)) } })
 

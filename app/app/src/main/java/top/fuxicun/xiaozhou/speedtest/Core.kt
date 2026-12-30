@@ -97,6 +97,49 @@ object Core {
         throw IllegalStateException("核心启动超时，SOCKS 端口未就绪")
     }
 
+
+    /** 批量真连接：单核心多出站并发。返回每节点对应的 SOCKS 端口列表 */
+    @Synchronized
+    fun startBatch(entries: List<XrayConfig.BatchEntry>): List<Int> {
+        stop()
+        val sinceStop = System.currentTimeMillis() - lastStopAt
+        if (lastStopAt > 0 && sinceStop < 400) Thread.sleep(400 - sinceStop)
+        val config = XrayConfig.buildBatch(entries)
+        val ctl = controller ?: throw IllegalStateException("核心未初始化")
+        AppLog.run("核心批量启动：${entries.size}个出站并发")
+        try {
+            ctl.startLoop(config, 0)
+        } catch (e: Throwable) {
+            AppLog.run("核心批量startLoop异常：${e.javaClass.simpleName} ${e.message?.take(160)}")
+            runCatching { controller = newController() }
+            throw IllegalStateException("核心启动失败：${e.message?.take(160)}")
+        }
+        val ports = entries.map { it.socksPort }
+        socksPort = ports.firstOrNull() ?: 0
+        val deadline = System.currentTimeMillis() + 8000
+        val pending = ports.toMutableSet()
+        while (pending.isNotEmpty() && System.currentTimeMillis() < deadline) {
+            val it = pending.iterator()
+            while (it.hasNext()) {
+                val port = it.next()
+                if (runCatching {
+                        Socket().use { s -> s.connect(InetSocketAddress("127.0.0.1", port), 300) }
+                        true
+                    }.getOrDefault(false)
+                ) it.remove()
+            }
+            if (pending.isNotEmpty()) Thread.sleep(100)
+        }
+        if (pending.isNotEmpty()) throw IllegalStateException("核心批量启动超时，${pending.size}个入站未就绪")
+        return ports
+    }
+
+    fun freePorts(count: Int): List<Int> {
+        val ports = linkedSetOf<Int>()
+        while (ports.size < count) ports.add(freePort())
+        return ports.toList()
+    }
+
     @Synchronized
     fun stop() {
         val wasRunning = runCatching { controller?.isRunning == true }.getOrDefault(false)

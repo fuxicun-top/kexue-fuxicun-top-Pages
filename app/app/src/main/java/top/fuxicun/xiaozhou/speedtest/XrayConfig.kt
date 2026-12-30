@@ -67,9 +67,57 @@ object XrayConfig {
         return Gson().toJson(root)
     }
 
-    private fun proxyOutbound(node: Node, fragmentOn: Boolean, echOn: Boolean): JsonObject {
+
+    /** 批量真连接：一个核心多入站多出站，routing 入站->出站一一对应，批内并发 */
+    data class BatchEntry(val node: Node, val socksPort: Int, val fragmentOn: Boolean, val echOn: Boolean)
+
+    fun buildBatch(entries: List<BatchEntry>): String {
+        val root = JsonObject()
+        root.add("log", JsonObject().apply { addProperty("loglevel", "warning") })
+        root.add("dns", JsonObject().apply {
+            addProperty("queryStrategy", "UseIPv4")
+            add("servers", JsonArray().apply { add("223.5.5.5"); add("8.8.8.8") })
+        })
+        val inbounds = JsonArray()
+        val outbounds = JsonArray()
+        val rules = JsonArray()
+        entries.forEachIndexed { i, e ->
+            inbounds.add(JsonObject().apply {
+                addProperty("tag", "in-$i")
+                addProperty("listen", "127.0.0.1")
+                addProperty("port", e.socksPort)
+                addProperty("protocol", "socks")
+                add("settings", JsonObject().apply {
+                    addProperty("auth", "noauth"); addProperty("udp", false)
+                })
+            })
+            outbounds.add(proxyOutbound(e.node, e.fragmentOn, e.echOn, "proxy-$i"))
+            rules.add(JsonObject().apply {
+                addProperty("type", "field")
+                add("inboundTag", JsonArray().apply { add("in-$i") })
+                addProperty("outboundTag", "proxy-$i")
+            })
+        }
+        outbounds.add(JsonObject().apply {
+            addProperty("tag", "direct"); addProperty("protocol", "freedom")
+            add("settings", JsonObject())
+        })
+        outbounds.add(JsonObject().apply {
+            addProperty("tag", "block"); addProperty("protocol", "blackhole")
+            add("settings", JsonObject())
+        })
+        root.add("inbounds", inbounds)
+        root.add("outbounds", outbounds)
+        root.add("routing", JsonObject().apply {
+            addProperty("domainStrategy", "AsIs")
+            add("rules", rules)
+        })
+        return Gson().toJson(root)
+    }
+
+    private fun proxyOutbound(node: Node, fragmentOn: Boolean, echOn: Boolean, tag: String = "proxy"): JsonObject {
         val out = JsonObject()
-        out.addProperty("tag", "proxy")
+        out.addProperty("tag", tag)
         val settings = JsonObject()
         when (node.protocol) {
             "vless" -> {

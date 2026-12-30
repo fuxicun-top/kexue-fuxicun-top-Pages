@@ -5,9 +5,11 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.URL
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 连通性状态：0 未测，1 通，2 不通 */
 object PingStatus {
@@ -72,17 +74,18 @@ data class ConnectivityResult(
 /**
  * 批量连通性测试：
  * - TCP Ping：直连 address:port 测建连耗时，可高并发，先筛掉死 IP。
- * - 真连接（HTTP Ping）：逐个起核心经节点请求轻量地址，测真实可用延迟与出口。
- *   核心是单例，逐个串行并在每个节点后停核心+短暂间隔，避开 stopLoop 泄漏竞态。
+ * - 真连接（HTTP Ping）：单核心多出站并发（每节点一个出站+一个本地入站，
+ *   routing 一一对应），分批并发请求轻量地址，97 个节点约 1 分钟内测完。
+ *   旧版逐个串行起停核心+8 秒超时+出口查询，几十个节点要几分钟（v1.0.6 已改）。
  */
 class ConnectivityTester {
     private val stopFlag = AtomicBoolean(false)
     fun stop() = stopFlag.set(true)
 
-    fun tcpPing(node: Node, timeoutMs: Int = 3000): Long = tcpPingReason(node, timeoutMs).first
+    fun tcpPing(node: Node, timeoutMs: Int = 2000): Long = tcpPingReason(node, timeoutMs).first
 
     /** TCP Ping 并给出失败原因简述（超时/拒绝/DNS失败） */
-    fun tcpPingReason(node: Node, timeoutMs: Int = 3000): Pair<Long, String> {
+    fun tcpPingReason(node: Node, timeoutMs: Int = 2000): Pair<Long, String> {
         val start = System.nanoTime()
         return try {
             Socket().use { socket ->
@@ -111,31 +114,43 @@ class ConnectivityTester {
 
     /** 真连接测试单个节点（阻塞，须后台线程）。成功返回 (延迟ms, 出口IP) */
     fun httpPing(node: Node, fragmentOn: Boolean, echOn: Boolean): Pair<Long, String> {
-        var port = 0
-        try {
-            port = Core.start(node, fragmentOn, echOn)
-            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
-            // 先请求 generate_204 测真连接延迟（响应极小）
-            val start = System.nanoTime()
-            val code = requestViaProxy(proxy, "https://www.gstatic.com/generate_204", 8000)
-            if (code !in 200..399) {
-                // 兜底再试 Cloudflare trace
-                val code2 = requestViaProxy(proxy, "https://www.cloudflare.com/cdn-cgi/trace", 8000)
-                if (code2 !in 200..399) {
-                    lastHttpError = "握手/请求失败"
-                    return -1L to ""
-                }
-            }
-            val ms = (System.nanoTime() - start) / 1_000_000
-            val exit = fetchExitIp(proxy)
-            return ms to exit
+        return try {
+            val port = Core.start(node, fragmentOn, echOn)
+            val (ms, exit, err) = httpPingViaProxy(node, port)
+            lastHttpError = err
+            ms to exit
         } catch (e: Throwable) {
             lastHttpError = classify(e, "真连接")
             AppLog.run("真连接测试失败 ${node.title()} ${node.endpoint()}：${e.message?.take(120)}")
-            return -1L to ""
+            -1L to ""
         } finally {
             Core.stop()
         }
+    }
+
+    /**
+     * 经已启动核心的某个入站端口测真连接（批量并发共用）。
+     * 总预算约 6 秒封顶：generate_204 主测（5 秒超时），快速失败才用剩余预算试 trace；
+     * 成功后出口 IP 查询 3 秒超时，不拖长尾。
+     */
+    fun httpPingViaProxy(node: Node, socksPort: Int): Triple<Long, String, String> {
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
+        val start = System.nanoTime()
+        val code = requestViaProxy(proxy, "https://www.gstatic.com/generate_204", 5000)
+        if (code !in 200..399) {
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000
+            val remain = (6000 - elapsedMs).toInt()
+            if (remain < 800) {
+                return Triple(-1L, "", "真连接超时")
+            }
+            val code2 = requestViaProxy(proxy, "https://www.cloudflare.com/cdn-cgi/trace", remain)
+            if (code2 !in 200..399) {
+                return Triple(-1L, "", "握手/请求失败")
+            }
+        }
+        val ms = (System.nanoTime() - start) / 1_000_000
+        val exit = fetchExitIp(proxy)
+        return Triple(ms, exit, "")
     }
 
     private fun requestViaProxy(proxy: Proxy, url: String, timeoutMs: Int): Int {
@@ -172,8 +187,8 @@ class ConnectivityTester {
         return try {
             conn = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy)
                 as HttpURLConnection
-            conn.connectTimeout = 6000
-            conn.readTimeout = 6000
+            conn.connectTimeout = 3000
+            conn.readTimeout = 3000
             conn.useCaches = false
             val text = conn.inputStream.use { input ->
                 val buf = ByteArray(4096)
@@ -198,74 +213,116 @@ class ConnectivityTester {
     /**
      * 批量测试（阻塞，须后台线程）。
      * mode: 0=TCP+真连接 1=仅TCP 2=仅真连接
-     * onProgress(done, total, node, result)
+     * 真连接并发：单核心多出站，每批 concurrency 个节点并发，批间重启核心。
+     * onStart 在每个节点开始测时回调（并发下多节点同时测试中），
+     * onProgress(done,total,node,result) 每完成一个立刻回调。
      */
     fun batch(
         nodes: List<Node>,
         mode: Int,
         fragmentMode: Int,
         echMode: Int,
+        concurrency: Int = 16,
         onProgress: (Int, Int, Node, ConnectivityResult) -> Unit,
         onStart: (Int, Int, Node) -> Unit = { _, _, _ -> }
     ): List<ConnectivityResult> {
         stopFlag.set(false)
-        val results = mutableListOf<ConnectivityResult>()
-        val tcpResults = mutableMapOf<String, Long>()
-        val tcpErrors = mutableMapOf<String, String>()
+        val total = nodes.size
+        val results = java.util.Collections.synchronizedList(mutableListOf<ConnectivityResult>())
+        val doneCount = AtomicInteger(0)
+        val tcpResults = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        val tcpErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-        if (mode != 2) {
-            // TCP 阶段并发 16
-            val pool = Executors.newFixedThreadPool(16)
-            val futures = nodes.map { node ->
-                pool.submit<Pair<Long, String>> {
-                    if (stopFlag.get()) -1L to "已停止" else tcpPingReason(node)
-                }
-            }
-            nodes.forEachIndexed { i, node ->
-                val (ms, err) = runCatching { futures[i].get(6, TimeUnit.SECONDS) }
-                    .getOrDefault(-1L to "TCP 超时")
-                tcpResults[node.id] = ms
-                tcpErrors[node.id] = err
-            }
-            pool.shutdownNow()
-            AppLog.run("批量TCP Ping完成：${nodes.size}个，通${tcpResults.values.count { it > 0 }}个")
-            if (mode == 1) {
-                nodes.forEachIndexed { i, node ->
-                    val tcp = tcpResults[node.id] ?: -1
-                    onStart(i + 1, nodes.size, node)
-                    val result = ConnectivityResult(
-                        node.id, tcp, -1, "",
-                        if (tcp > 0) "" else (tcpErrors[node.id] ?: "TCP 不通")
-                    )
-                    results.add(result)
-                    onProgress(i + 1, nodes.size, node, result)
-                }
-                return results
-            }
+        fun emit(node: Node, result: ConnectivityResult) {
+            results.add(result)
+            onProgress(doneCount.incrementAndGet(), total, node, result)
         }
 
-        // 真连接阶段串行（核心单例）；TCP 不通的直接判不通不再起核心，省时间
-        var done = 0
+        if (mode != 2) {
+            // TCP 阶段 32 并发、2 秒超时，先筛死 IP；完成一个报一个（仅TCP模式）
+            val pool = Executors.newFixedThreadPool(32)
+            val completion = ExecutorCompletionService<Pair<Node, Pair<Long, String>>>(pool)
+            nodes.forEach { node ->
+                completion.submit {
+                    node to if (stopFlag.get()) (-1L to "已停止") else tcpPingReason(node, 2000)
+                }
+            }
+            repeat(total) {
+                val (node, pair) = runCatching {
+                    completion.take().get(4, TimeUnit.SECONDS)
+                }.getOrNull() ?: return@repeat
+                tcpResults[node.id] = pair.first
+                tcpErrors[node.id] = pair.second
+                if (mode == 1) {
+                    onStart(doneCount.get() + 1, total, node)
+                    emit(node, ConnectivityResult(node.id, pair.first, -1, "",
+                        if (pair.first > 0) "" else pair.second.ifBlank { "TCP 不通" }))
+                }
+            }
+            pool.shutdownNow()
+            AppLog.run("批量TCP Ping完成：${total}个，通${tcpResults.values.count { it > 0 }}个")
+            if (mode == 1) return results
+        }
+
+        // TCP 不通的直接判不通，不进真连接队列
+        val queue = mutableListOf<Node>()
         for (node in nodes) {
-            if (stopFlag.get()) break
-            done++
-            onStart(done, nodes.size, node)
-            val tcp = tcpResults[node.id] ?: -1
-            val result = if (mode == 0 && tcp <= 0) {
-                ConnectivityResult(node.id, tcp, -1, "", tcpErrors[node.id] ?: "TCP 不通")
-            } else {
-                val fragmentOn = XrayConfig.fragmentEnabled(node, fragmentMode)
-                val echOn = XrayConfig.echEnabled(node, echMode)
-                val (httpMs, exitIp) = httpPing(node, fragmentOn, echOn)
-                // 核心重启间隔，避开 stopLoop socket 泄漏竞态
-                Thread.sleep(250)
-                ConnectivityResult(
-                    node.id, tcp, httpMs, exitIp,
-                    if (httpMs > 0) "" else lastHttpError.ifBlank { "真连接不通" }
+            if (mode == 0 && (tcpResults[node.id] ?: -1) <= 0) {
+                emit(node, ConnectivityResult(node.id, tcpResults[node.id] ?: -1, -1, "",
+                    tcpErrors[node.id] ?: "TCP 不通"))
+            } else queue.add(node)
+        }
+
+        // 真连接：分批单核心多出站并发
+        val batchSize = concurrency.coerceIn(1, 32)
+        var index = 0
+        while (index < queue.size && !stopFlag.get()) {
+            val chunk = queue.subList(index, minOf(index + batchSize, queue.size))
+            index += chunk.size
+            val ports = Core.freePorts(chunk.size)
+            val entries = chunk.mapIndexed { i, node ->
+                XrayConfig.BatchEntry(
+                    node, ports[i],
+                    XrayConfig.fragmentEnabled(node, fragmentMode),
+                    XrayConfig.echEnabled(node, echMode)
                 )
             }
-            results.add(result)
-            onProgress(done, nodes.size, node, result)
+            try {
+                Core.startBatch(entries)
+            } catch (e: Throwable) {
+                AppLog.run("批量核心启动失败：${e.message?.take(160)}")
+                chunk.forEach { node ->
+                    emit(node, ConnectivityResult(node.id, tcpResults[node.id] ?: -1, -1, "",
+                        "核心启动失败"))
+                }
+                continue
+            }
+            val pool = Executors.newFixedThreadPool(chunk.size)
+            val completion = ExecutorCompletionService<Pair<Node, ConnectivityResult>>(pool)
+            chunk.forEachIndexed { i, node ->
+                completion.submit {
+                    onStart(doneCount.get() + 1, total, node)
+                    val tcp = tcpResults[node.id] ?: -1
+                    val result = if (stopFlag.get()) {
+                        ConnectivityResult(node.id, tcp, -1, "", "已停止")
+                    } else {
+                        val (httpMs, exitIp, err) = runCatching {
+                            httpPingViaProxy(node, ports[i])
+                        }.getOrDefault(Triple(-1L, "", "真连接不通"))
+                        ConnectivityResult(node.id, tcp, httpMs, exitIp,
+                            if (httpMs > 0) "" else err.ifBlank { "真连接不通" })
+                    }
+                    node to result
+                }
+            }
+            repeat(chunk.size) {
+                val pair = runCatching {
+                    completion.take().get(12, TimeUnit.SECONDS)
+                }.getOrNull()
+                if (pair != null) emit(pair.first, pair.second)
+            }
+            pool.shutdownNow()
+            Core.stop()
         }
         AppLog.run(
             "批量连通性完成：${results.size}个，通${results.count { it.ok }}个" +
