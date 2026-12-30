@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.content.pm.PackageManager
 import android.provider.Settings
+import java.security.MessageDigest
 import com.google.gson.JsonParser
 import java.io.File
 import java.io.IOException
@@ -18,8 +20,59 @@ data class UpdateInfo(
     val notes: String,
     val apkUrl: String,
     val apkSize: Long,
-    val releaseUrl: String
+    val releaseUrl: String,
+    /** Release 资产 SHA-256（小写 hex），备用通道拿不到时为空，靠签名证书校验兜底 */
+    val apkSha256: String = ""
 )
+
+data class DownloadSource(val name: String, val url: String)
+
+data class DownloadProgress(
+    val sourceName: String,
+    val percent: Int,
+    val doneBytes: Long,
+    val totalBytes: Long,
+    val speedBps: Long,
+    val stage: String
+)
+
+/**
+ * 下载源列表：GitHub 直连在大陆常被 release-assets 域名卡住，
+ * 失败/过慢自动切公开加速镜像（2026-12-30 实测可用）。
+ * 镜像只转发公开 Release 文件，下载后强制哈希/签名校验，篡改装不上。
+ */
+val DOWNLOAD_MIRRORS = listOf(
+    "gh-proxy 镜像" to "https://gh-proxy.com/",
+    "fastgit 镜像" to "https://fastgit.cc/",
+    "tvv 镜像" to "https://tvv.tw/",
+    "ghproxy 镜像" to "https://ghproxy.net/"
+)
+
+fun buildDownloadSources(info: UpdateInfo): List<DownloadSource> =
+    listOf(DownloadSource("GitHub 直连", info.apkUrl)) +
+        DOWNLOAD_MIRRORS.map { (name, prefix) -> DownloadSource(name, prefix + info.apkUrl) }
+
+fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { "%02x".format(it) }
+
+fun sha256Hex(file: File): String {
+    val md = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            md.update(buf, 0, n)
+        }
+    }
+    return md.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** 校验下载文件：有 digest 必须哈希一致；无 digest 返回 true 交签名校验兜底 */
+fun verifyApkHash(file: File, expectedSha256: String): Boolean =
+    expectedSha256.isBlank() || sha256Hex(file).equals(expectedSha256, ignoreCase = true)
+
 
 /** 更新检查三态结果：失败绝不能误报成「已是最新版」 */
 sealed class UpdateCheckResult {
@@ -199,31 +252,126 @@ object Updater {
         }
     }
 
-    /** 后台线程下载 APK 到 cache/update，返回文件 */
-    fun downloadApk(context: Context, info: UpdateInfo, onProgress: (Int) -> Unit): File {
+    /**
+     * 后台线程多源下载 APK：直连失败/超时/速度过低自动切镜像源逐个尝试，
+     * 每源下载后校验 SHA-256（有 digest 时）+ 签名证书与当前 APP 一致，
+     * 全部失败抛异常并列明每源原因。onProgress 后台线程回调实时进度。
+     */
+    fun downloadApk(
+        context: Context,
+        info: UpdateInfo,
+        onProgress: (DownloadProgress) -> Unit
+    ): File {
         val dir = File(context.cacheDir, "update").apply { mkdirs() }
         val file = File(dir, "xiaozhou-speedtest-v${info.version}.apk")
-        val conn = URL(info.apkUrl).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15000
-        conn.readTimeout = 30000
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", "xiaozhou-speedtest")
-        val total = if (info.apkSize > 0) info.apkSize else conn.contentLengthLong
-        conn.inputStream.use { input ->
-            file.outputStream().use { output ->
-                val buffer = ByteArray(64 * 1024)
-                var done = 0L
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    output.write(buffer, 0, n)
-                    done += n
-                    if (total > 0) onProgress((done * 100 / total).toInt())
+        val failures = mutableListOf<String>()
+        for (source in buildDownloadSources(info)) {
+            try {
+                onProgress(DownloadProgress(source.name, 0, 0, info.apkSize, 0,
+                    "正在连接${source.name} …"))
+                downloadFrom(source, file, info.apkSize, onProgress)
+                if (file.length() <= 0) throw IOException("下载文件为空")
+                if (info.apkSize > 0 && file.length() != info.apkSize) {
+                    throw IOException("文件大小不符（${file.length()}/${info.apkSize}）")
                 }
+                onProgress(DownloadProgress(source.name, 100, file.length(),
+                    file.length(), 0, "下载完成，正在校验完整性 …"))
+                if (!verifyApkHash(file, info.apkSha256)) {
+                    throw IOException("SHA-256 校验不通过，文件可能被篡改")
+                }
+                if (!verifyApkSignature(context, file)) {
+                    throw IOException("签名证书与当前 APP 不一致，拒绝安装")
+                }
+                AppLog.run("更新下载成功：源=${source.name} 大小=${file.length()}")
+                return file
+            } catch (e: Throwable) {
+                val reason = describeUpdateError(e)
+                failures += "${source.name}：$reason"
+                AppLog.run("更新下载源失败 ${source.name}: $reason")
+                runCatching { file.delete() }
+                onProgress(DownloadProgress(source.name, 0, 0, info.apkSize, 0,
+                    "${source.name}失败（$reason），切换下一源 …"))
             }
         }
-        conn.disconnect()
-        return file
+        throw IOException("全部下载源失败：\n" + failures.joinToString("\n"))
+    }
+
+    private fun downloadFrom(
+        source: DownloadSource,
+        file: File,
+        expectedSize: Long,
+        onProgress: (DownloadProgress) -> Unit
+    ) {
+        val conn = URL(source.url).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 8000
+            conn.readTimeout = 12000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", "xiaozhou-speedtest")
+            val code = conn.responseCode
+            if (code != HttpURLConnection.HTTP_OK) {
+                throw IOException("HTTP $code")
+            }
+            val total = if (expectedSize > 0) expectedSize else conn.contentLengthLong
+            val start = System.currentTimeMillis()
+            var lastReport = 0L
+            conn.inputStream.use { input ->
+                file.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var done = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                        done += n
+                        val elapsed = System.currentTimeMillis() - start
+                        // 速度过低判定：20 秒后平均 <30KB/s 切源，避免无限慢等
+                        if (elapsed > 20000 && done * 1000 / elapsed < 30 * 1024) {
+                            throw IOException("下载速度过低，切换源")
+                        }
+                        if (elapsed - lastReport >= 500) {
+                            lastReport = elapsed
+                            val speed = if (elapsed > 0) done * 1000 / elapsed else 0
+                            onProgress(DownloadProgress(
+                                source.name,
+                                if (total > 0) (done * 100 / total).toInt() else 0,
+                                done, total, speed,
+                                "正在从${source.name}下载"
+                            ))
+                        }
+                    }
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** APK 签名证书指纹集合（SHA-256 hex） */
+    @Suppress("DEPRECATION")
+    private fun certFingerprints(context: Context, apkPath: String?): Set<String> {
+        val pm = context.packageManager
+        val info = if (apkPath == null) {
+            pm.getPackageInfo(context.packageName,
+                if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
+                else PackageManager.GET_SIGNATURES)
+        } else {
+            pm.getPackageArchiveInfo(apkPath,
+                if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
+                else PackageManager.GET_SIGNATURES)
+        } ?: return emptySet()
+        val certs: List<ByteArray> = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners?.map { it.toByteArray() } ?: emptyList()
+        } else {
+            info.signatures?.map { it.toByteArray() } ?: emptyList()
+        }
+        return certs.map { sha256Hex(it) }.toSet()
+    }
+
+    fun verifyApkSignature(context: Context, file: File): Boolean {
+        val mine = certFingerprints(context, null)
+        val theirs = certFingerprints(context, file.absolutePath)
+        return mine.isNotEmpty() && theirs.isNotEmpty() && mine.intersect(theirs).isNotEmpty()
     }
 
     fun canInstall(context: Context): Boolean =

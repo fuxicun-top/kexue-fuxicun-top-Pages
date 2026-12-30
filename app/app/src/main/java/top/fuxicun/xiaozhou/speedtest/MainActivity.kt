@@ -1773,12 +1773,17 @@ class MainActivity : AppCompatActivity() {
         ioExecutor.execute {
             try {
                 var lastShown = -10
-                val file = Updater.downloadApk(this, info) { percent ->
+                val file = Updater.downloadApk(this, info) { prog ->
                     mainHandler.post {
-                        phaseText.text = "下载更新 $percent%"
-                        if (percent - lastShown >= 25) {
-                            lastShown = percent
-                            toast("下载更新 $percent%")
+                        val speedText = if (prog.speedBps > 0) {
+                            " · ${"%.1f".format(prog.speedBps / 1048576.0)} MB/s"
+                        } else ""
+                        phaseText.text = if (prog.totalBytes > 0 && prog.doneBytes > 0) {
+                            "${prog.stage} ${prog.percent}%$speedText"
+                        } else prog.stage
+                        if (prog.percent - lastShown >= 25 && prog.percent > 0) {
+                            lastShown = prog.percent
+                            toast("下载更新 ${prog.percent}%（${prog.sourceName}）")
                         }
                     }
                 }

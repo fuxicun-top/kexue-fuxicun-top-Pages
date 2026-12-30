@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.File
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
@@ -102,5 +103,43 @@ class UpdaterTest {
                 UpdateCheckException("GitHub 接口返回 HTTP 403（可能被限流）")
             )
         )
+    }
+
+    @Test
+    fun buildDownloadSources_directFirstThenMirrors() {
+        val info = updateInfoFromVersion("1.0.7")
+        val sources = buildDownloadSources(info)
+        assertTrue(sources.size >= 4)
+        assertEquals(info.apkUrl, sources[0].url)
+        assertTrue(sources.drop(1).all { it.url.endsWith(info.apkUrl) })
+        assertTrue(sources.drop(1).all { it.url.startsWith("https://") })
+    }
+
+    @Test
+    fun verifyApkHash_matchesDigestAndRejectsTamper() {
+        val f = File.createTempFile("apk", ".bin")
+        try {
+            f.writeBytes("hello".toByteArray())
+            val digest = sha256Hex("hello".toByteArray())
+            assertTrue(verifyApkHash(f, digest))
+            assertTrue(verifyApkHash(f, digest.uppercase()))
+            assertTrue(!verifyApkHash(f, sha256Hex("evil".toByteArray())))
+            assertTrue(verifyApkHash(f, ""))
+        } finally {
+            f.delete()
+        }
+    }
+
+    @Test
+    fun parseReleasesForUpdate_readsDigest() {
+        val json = """
+            [{"tag_name":"app-v1.0.7","draft":false,"body":"",
+              "html_url":"https://example.com/7",
+              "assets":[{"name":"xiaozhou-speedtest-v1.0.7.apk",
+                         "browser_download_url":"https://example.com/7.apk","size":123,
+                         "digest":"sha256:ABCDEF0123"}]}]
+        """.trimIndent()
+        val info = parseReleasesForUpdate(json, "1.0.6")
+        assertEquals("abcdef0123", info?.apkSha256)
     }
 }
