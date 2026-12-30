@@ -79,17 +79,35 @@ class ConnectivityTester {
     private val stopFlag = AtomicBoolean(false)
     fun stop() = stopFlag.set(true)
 
-    fun tcpPing(node: Node, timeoutMs: Int = 3000): Long {
+    fun tcpPing(node: Node, timeoutMs: Int = 3000): Long = tcpPingReason(node, timeoutMs).first
+
+    /** TCP Ping 并给出失败原因简述（超时/拒绝/DNS失败） */
+    fun tcpPingReason(node: Node, timeoutMs: Int = 3000): Pair<Long, String> {
         val start = System.nanoTime()
         return try {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(node.address, node.port), timeoutMs)
             }
-            (System.nanoTime() - start) / 1_000_000
+            (System.nanoTime() - start) / 1_000_000 to ""
         } catch (e: Throwable) {
-            -1
+            -1L to classify(e, "TCP")
         }
     }
+
+    private fun classify(e: Throwable, prefix: String): String {
+        val name = e.javaClass.simpleName
+        val msg = (e.message ?: "").lowercase()
+        return when {
+            name.contains("Timeout") || msg.contains("timed out") -> "$prefix 超时"
+            name.contains("ConnectException") || msg.contains("refused") -> "$prefix 拒绝"
+            name.contains("UnknownHost") -> "DNS 失败"
+            name.contains("SSL") || msg.contains("handshake") -> "握手失败"
+            else -> "$prefix 不通"
+        }
+    }
+
+    @Volatile var lastHttpError: String = ""
+        private set
 
     /** 真连接测试单个节点（阻塞，须后台线程）。成功返回 (延迟ms, 出口IP) */
     fun httpPing(node: Node, fragmentOn: Boolean, echOn: Boolean): Pair<Long, String> {
@@ -103,12 +121,16 @@ class ConnectivityTester {
             if (code !in 200..399) {
                 // 兜底再试 Cloudflare trace
                 val code2 = requestViaProxy(proxy, "https://www.cloudflare.com/cdn-cgi/trace", 8000)
-                if (code2 !in 200..399) return -1L to ""
+                if (code2 !in 200..399) {
+                    lastHttpError = "握手/请求失败"
+                    return -1L to ""
+                }
             }
             val ms = (System.nanoTime() - start) / 1_000_000
             val exit = fetchExitIp(proxy)
             return ms to exit
         } catch (e: Throwable) {
+            lastHttpError = classify(e, "真连接")
             AppLog.run("真连接测试失败 ${node.title()} ${node.endpoint()}：${e.message?.take(120)}")
             return -1L to ""
         } finally {
@@ -183,30 +205,37 @@ class ConnectivityTester {
         mode: Int,
         fragmentMode: Int,
         echMode: Int,
-        onProgress: (Int, Int, Node, ConnectivityResult) -> Unit
+        onProgress: (Int, Int, Node, ConnectivityResult) -> Unit,
+        onStart: (Int, Int, Node) -> Unit = { _, _, _ -> }
     ): List<ConnectivityResult> {
         stopFlag.set(false)
         val results = mutableListOf<ConnectivityResult>()
         val tcpResults = mutableMapOf<String, Long>()
+        val tcpErrors = mutableMapOf<String, String>()
 
         if (mode != 2) {
             // TCP 阶段并发 16
             val pool = Executors.newFixedThreadPool(16)
             val futures = nodes.map { node ->
-                pool.submit<Long> { if (stopFlag.get()) -1 else tcpPing(node) }
+                pool.submit<Pair<Long, String>> {
+                    if (stopFlag.get()) -1L to "已停止" else tcpPingReason(node)
+                }
             }
             nodes.forEachIndexed { i, node ->
-                val ms = runCatching { futures[i].get(6, TimeUnit.SECONDS) }.getOrDefault(-1)
+                val (ms, err) = runCatching { futures[i].get(6, TimeUnit.SECONDS) }
+                    .getOrDefault(-1L to "TCP 超时")
                 tcpResults[node.id] = ms
+                tcpErrors[node.id] = err
             }
             pool.shutdownNow()
             AppLog.run("批量TCP Ping完成：${nodes.size}个，通${tcpResults.values.count { it > 0 }}个")
             if (mode == 1) {
                 nodes.forEachIndexed { i, node ->
                     val tcp = tcpResults[node.id] ?: -1
+                    onStart(i + 1, nodes.size, node)
                     val result = ConnectivityResult(
                         node.id, tcp, -1, "",
-                        if (tcp > 0) "" else "TCP不通"
+                        if (tcp > 0) "" else (tcpErrors[node.id] ?: "TCP 不通")
                     )
                     results.add(result)
                     onProgress(i + 1, nodes.size, node, result)
@@ -220,9 +249,10 @@ class ConnectivityTester {
         for (node in nodes) {
             if (stopFlag.get()) break
             done++
+            onStart(done, nodes.size, node)
             val tcp = tcpResults[node.id] ?: -1
             val result = if (mode == 0 && tcp <= 0) {
-                ConnectivityResult(node.id, tcp, -1, "", "TCP不通")
+                ConnectivityResult(node.id, tcp, -1, "", tcpErrors[node.id] ?: "TCP 不通")
             } else {
                 val fragmentOn = XrayConfig.fragmentEnabled(node, fragmentMode)
                 val echOn = XrayConfig.echEnabled(node, echMode)
@@ -231,7 +261,7 @@ class ConnectivityTester {
                 Thread.sleep(250)
                 ConnectivityResult(
                     node.id, tcp, httpMs, exitIp,
-                    if (httpMs > 0) "" else "真连接不通"
+                    if (httpMs > 0) "" else lastHttpError.ifBlank { "真连接不通" }
                 )
             }
             results.add(result)

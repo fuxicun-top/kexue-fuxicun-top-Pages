@@ -54,8 +54,14 @@ data class Node(
     var tcpPingMs: Long = 0,            // TCP Ping 耗时，<=0 未测/不通
     var httpPingMs: Long = 0,           // 真连接延迟，<=0 未测/不通
     var pingCheckedAt: Long = 0,
-    var pingExitIp: String = ""
+    var pingExitIp: String = "",
+    var pingFailReason: String = ""     // 不通原因简述（超时/拒绝/握手失败…）
 ) {
+    // 实时状态（不持久化）：0 无 1 排队中 2 测连接中 3 测速中 4 测速完成 5 测速失败
+    @Transient var liveState: Int = 0
+    @Transient var liveSpeedMBps: Double = 0.0
+    @Transient var liveNote: String = ""
+
     fun title(): String = if (name.isNotBlank()) name else "$address:$port"
     fun subtitle(): String {
         val parts = mutableListOf<String>()

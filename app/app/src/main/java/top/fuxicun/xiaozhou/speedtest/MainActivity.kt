@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -25,8 +26,8 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
@@ -91,7 +92,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var nodeCountText: TextView
     private lateinit var pingProgress: LinearProgressIndicator
     private lateinit var pingStatusText: TextView
+    private lateinit var pingStopButton: MaterialButton
     private var onlyOkFilter = false
+    // 节点卡片徽章注册表：状态变化只原地更新对应卡片，不整表重建
+    private class CardRefs(val badge: TextView, val spinner: ProgressBar)
+    private val cardRefs = mutableMapOf<String, CardRefs>()
+    private val fetchingSubs = mutableSetOf<String>()
+    private val subStatusRefs = mutableMapOf<String, TextView>()
 
     // 测速页
     private lateinit var currentNodeText: TextView
@@ -360,6 +367,14 @@ class MainActivity : AppCompatActivity() {
             hint = hintText
             boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
             boxBackgroundColor = color(com.google.android.material.R.attr.colorSurface)
+            // 强制四边描边可见，避免只剩一条下划线看不出是输入框
+            boxStrokeWidth = dp(1)
+            boxStrokeWidthFocused = dp(2)
+            setBoxStrokeColorStateList(
+                android.content.res.ColorStateList.valueOf(
+                    color(com.google.android.material.R.attr.colorOutline)
+                )
+            )
             setBoxCornerRadii(dp(14).toFloat(), dp(14).toFloat(), dp(14).toFloat(), dp(14).toFloat())
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 setMargins(dp(4), dp(6), dp(4), dp(6))
@@ -395,11 +410,21 @@ class MainActivity : AppCompatActivity() {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
         setSelection(selected.coerceIn(0, items.size - 1))
-        background = GradientDrawable().apply {
+        // outlined 盒子 + 右侧可见下拉箭头，一眼看出可点开选择
+        val box = GradientDrawable().apply {
             cornerRadius = dp(14).toFloat()
             setColor(color(com.google.android.material.R.attr.colorSurface))
             setStroke(dp(1), color(com.google.android.material.R.attr.colorOutline))
         }
+        val arrow = getDrawable(R.drawable.ic_spinner_arrow)
+        background = if (arrow != null) {
+            LayerDrawable(arrayOf(box, arrow)).apply {
+                setLayerGravity(1, Gravity.END or Gravity.CENTER_VERTICAL)
+                setLayerWidth(1, dp(28))
+                setLayerHeight(1, dp(28))
+                setLayerInsetEnd(1, dp(10))
+            }
+        } else box
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6))
         }
@@ -450,37 +475,123 @@ class MainActivity : AppCompatActivity() {
         setEnsureMinTouchTargetSize(false)
     }
 
-    /** 延迟徽章：颜色分级 */
-    private fun pingBadge(node: Node): TextView {
+    /** 徽章实时状态机：未测→排队中→测试中(转圈)→通(延迟)/不通(原因)；测速中显示实时速度 */
+    private fun applyBadge(node: Node, badge: TextView, spinner: ProgressBar?) {
         val ms = if (node.httpPingMs > 0) node.httpPingMs else node.tcpPingMs
         val grade = ConnectivityLogic.grade(node.pingStatus, ms)
-        val (bg, fg) = when (grade) {
-            1 -> "#1B7A43" to "#FFFFFF"
-            2 -> "#7CB342" to "#FFFFFF"
-            3 -> "#F9A825" to "#212121"
-            4 -> "#EF6C00" to "#FFFFFF"
-            5 -> "#C62828" to "#FFFFFF"
-            else -> "#9E9E9E" to "#FFFFFF"
-        }
-        return TextView(this).apply {
-            text = when {
-                grade == 5 -> "不通"
-                grade == 0 -> "未测"
-                node.httpPingMs > 0 -> "${node.httpPingMs}ms"
-                else -> "TCP ${node.tcpPingMs}ms"
-            }
-            textSize = 12f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(Color.parseColor(fg))
-            setPadding(dp(10), dp(3), dp(10), dp(3))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor(bg))
+        val (bg, fg, label, spinning) = when (node.liveState) {
+            1 -> listOf("#8D6E00", "#FFFFFF", "排队中", "1")
+            2 -> listOf("#1565C0", "#FFFFFF", "测试中", "1")
+            3 -> listOf("#1565C0", "#FFFFFF",
+                "测速中 ${HistoryRecord.fmt(node.liveSpeedMBps)} MB/s", "1")
+            4 -> listOf("#1B7A43", "#FFFFFF",
+                "✓ ${HistoryRecord.fmt(node.lastStableMBps)} MB/s", "0")
+            5 -> listOf("#C62828", "#FFFFFF",
+                "失败" + if (node.liveNote.isNotBlank()) "·${node.liveNote.take(10)}" else "", "0")
+            else -> when (grade) {
+                1, 2, 3, 4 -> {
+                    val colors = listOf("#1B7A43", "#7CB342", "#F9A825", "#EF6C00")
+                    val label = if (node.httpPingMs > 0) "${ms}ms" else "TCP ${ms}ms"
+                    listOf(colors[grade - 1], if (grade == 3) "#212121" else "#FFFFFF", label, "0")
+                }
+                5 -> listOf("#C62828", "#FFFFFF",
+                    "不通" + if (node.pingFailReason.isNotBlank())
+                        "·${node.pingFailReason.take(8)}" else "", "0")
+                else -> listOf("#9E9E9E", "#FFFFFF", "未测", "0")
             }
         }
+        badge.text = label
+        badge.setTextColor(Color.parseColor(fg))
+        badge.background = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(Color.parseColor(bg))
+        }
+        spinner?.visibility = if (spinning == "1") View.VISIBLE else View.GONE
+    }
+
+    private fun pingBadge(node: Node): TextView = TextView(this).apply {
+        textSize = 12f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        setPadding(dp(10), dp(3), dp(10), dp(3))
+    }
+
+    /** 原地更新单个节点徽章（主线程调用），带轻微淡入动画，不重建列表 */
+    private fun updateNodeBadge(node: Node) {
+        val refs = cardRefs[node.id] ?: return
+        applyBadge(node, refs.badge, refs.spinner)
+        refs.badge.alpha = 0.55f
+        refs.badge.animate().alpha(1f).setDuration(180).start()
     }
 
     // ---------- 节点页 ----------
+    /** 节点页顶部固定操作栏：不随列表滚动消失，连通性测试入口一眼可见 */
+    private fun connectivityBar(): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setBackgroundColor(color(com.google.android.material.R.attr.colorSurface))
+            elevation = dp(4).toFloat()
+        }
+        bar.addView(row(
+            primaryButton("批量测试连接") { startConnectivity(selectedOnly = false) }
+                .apply {
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1.4f).apply {
+                        setMargins(dp(4), dp(4), dp(4), dp(4))
+                    }
+                    minHeight = dp(50)
+                },
+            tonalButton("测选中") { startConnectivity(selectedOnly = true) }
+                .apply { minHeight = dp(50) },
+            textButton("停止") {
+                connectivity.stop()
+                pingStatusText.text = "正在停止 …"
+            }.also { pingStopButton = it }
+                .apply {
+                    minHeight = dp(50)
+                    isEnabled = false
+                    alpha = 0.45f
+                }
+        ))
+        pingProgress = LinearProgressIndicator(this).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(dp(4), dp(4), dp(4), dp(2))
+            }
+        }
+        bar.addView(pingProgress)
+        pingStatusText = hint("先测连接再测速度：批量测试当前筛选的全部节点，通的标延迟、不通标红。")
+            .apply { setPadding(dp(6), dp(2), dp(6), dp(2)) }
+        bar.addView(pingStatusText)
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        quickRow.addView(Chip(this).apply {
+            text = "只看通的"
+            isCheckable = true
+            chipMinHeight = dp(40).toFloat()
+            setOnCheckedChangeListener { _, checked ->
+                onlyOkFilter = checked
+                refreshNodes()
+            }
+        })
+        quickRow.addView(tonalButton("选中全部通的") {
+            val ok = ConnectivityLogic.onlyOk(filteredNodes())
+            ok.forEach { selectedIds.add(it.id) }
+            toast("已选中 ${ok.size} 个连通节点")
+            refreshNodes()
+        }.apply { minHeight = dp(44) })
+        quickRow.addView(tonalButton("按延迟排序") {
+            if (::sortSpinner.isInitialized) sortSpinner.setSelection(1)
+            refreshNodes()
+            toast("已按真连接延迟排序")
+        }.apply { minHeight = dp(44) })
+        bar.addView(quickRow)
+        return bar
+    }
+
     private fun buildNodesPage(): View {
         val content = LinearLayout(this)
         content.addView(sectionTitle("订阅导入"))
@@ -521,44 +632,10 @@ class MainActivity : AppCompatActivity() {
         nodeCountText = hint("")
         content.addView(nodeCountText)
 
-        // 连通性测试区
-        val pingCardContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-        }
-        pingCardContent.addView(bodyText("批量测试连接", 16f).apply {
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        })
-        pingCardContent.addView(hint("先测通不通再测速度：TCP Ping 筛死 IP，真连接经节点实测延迟。不通的节点批量测速会自动跳过。"))
-        pingProgress = LinearProgressIndicator(this).apply {
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(dp(4), dp(6), dp(4), dp(6))
-            }
-        }
-        pingCardContent.addView(pingProgress)
-        pingStatusText = hint("")
-        pingCardContent.addView(pingStatusText)
-        pingCardContent.addView(row(
-            tonalButton("测当前筛选") { startConnectivity(selectedOnly = false) },
-            tonalButton("测选中节点") { startConnectivity(selectedOnly = true) }
-        ))
-        pingCardContent.addView(row(
-            tonalButton("停止测试") {
-                connectivity.stop()
-                pingStatusText.text = "正在停止 …"
-            },
-            tonalButton("选中全部通的") {
-                val ok = ConnectivityLogic.onlyOk(filteredNodes())
-                ok.forEach { selectedIds.add(it.id) }
-                toast("已选中 ${ok.size} 个连通节点")
-                refreshNodes()
-            }
-        ))
-        content.addView(card(pingCardContent))
-
         val (searchLayout, search) = input("搜索名称 / address / SNI")
         searchEdit = search
+        searchLayout.startIconDrawable = getDrawable(R.drawable.ic_search)
+        searchLayout.isStartIconVisible = true
         content.addView(searchLayout)
         val filterRow = row(
             spinner(listOf("全部协议", "VLESS", "Trojan", "SS", "VMess", "WireGuard", "SOCKS", "HTTP"))
@@ -571,20 +648,6 @@ class MainActivity : AppCompatActivity() {
         content.addView(filterRow)
         sortSpinner = spinner(listOf("按导入顺序", "按延迟（真连接）", "按上次稳定速度", "按名称"))
         content.addView(sortSpinner)
-
-        val chipRow = ChipGroup(this).apply {
-            isSingleSelection = false
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-        }
-        chipRow.addView(Chip(this).apply {
-            text = "只看通的"
-            isCheckable = true
-            setOnCheckedChangeListener { _, checked ->
-                onlyOkFilter = checked
-                refreshNodes()
-            }
-        })
-        content.addView(HorizontalScrollView(this).apply { addView(chipRow) })
 
         content.addView(row(
             tonalButton("应用筛选") { refreshNodes() },
@@ -609,7 +672,12 @@ class MainActivity : AppCompatActivity() {
                 .setNegativeButton("取消", null)
                 .show()
         })
-        return pageScroll(content)
+        // 固定操作栏在上、内容滚动在下：滑到节点列表时连通性入口始终可见
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(connectivityBar())
+            addView(pageScroll(content), LinearLayout.LayoutParams(-1, 0, 1f))
+        }
     }
 
     private fun filteredNodes(): List<Node> {
@@ -650,6 +718,7 @@ class MainActivity : AppCompatActivity() {
         if (!::nodeListLayout.isInitialized) return
         val list = filteredNodes()
         nodeCountText.text = nodeCountSummary(list.size)
+        cardRefs.clear()
         nodeListLayout.removeAllViews()
         if (list.isEmpty()) {
             nodeListLayout.addView(card(LinearLayout(this).apply {
@@ -692,7 +761,18 @@ class MainActivity : AppCompatActivity() {
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(dp(2), dp(2), dp(8), dp(2))
             })
-            titleRow.addView(pingBadge(node))
+            val badgeSpinner = ProgressBar(this).apply {
+                isIndeterminate = true
+                visibility = View.GONE
+                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+                    setMargins(dp(4), 0, dp(6), 0)
+                }
+            }
+            val badge = pingBadge(node)
+            applyBadge(node, badge, badgeSpinner)
+            cardRefs[node.id] = CardRefs(badge, badgeSpinner)
+            titleRow.addView(badgeSpinner)
+            titleRow.addView(badge)
             inner.addView(titleRow)
             // address:端口 等宽单行，中间省略不拆端口
             inner.addView(hint(node.endpoint()).apply {
@@ -720,8 +800,9 @@ class MainActivity : AppCompatActivity() {
                 tags.addView(chip("稳定 ${HistoryRecord.fmt(node.lastStableMBps)} MB/s"))
             }
             inner.addView(tags)
-            // 操作行：底部整行按钮，不再挤占信息区
+            // 操作行：底部三按钮等分（测连接/测速/删除），不再挤占信息区
             inner.addView(row(
+                tonalButton("测连接") { startSingleConnectivity(node) },
                 tonalButton("测速") {
                     currentNodeId = node.id
                     bottomNav.selectedItemId = R.id.nav_test
@@ -772,6 +853,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshSubscriptions() {
         if (!::subListLayout.isInitialized) return
         subListLayout.removeAllViews()
+        subStatusRefs.clear()
         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
         for (sub in subscriptions) {
             val inner = LinearLayout(this).apply {
@@ -783,13 +865,16 @@ class MainActivity : AppCompatActivity() {
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
-            inner.addView(hint(
+            val statusView = hint(
+                (if (fetchingSubs.contains(sub.id)) "拉取中 … · " else "") +
                 "${sub.nodeCount} 个节点" +
                     (if (sub.dupCount > 0)
                         "（订阅共 ${sub.nodeCount + sub.dupCount} 条，${sub.dupCount} 条重复已合并）"
                     else "") +
                     (if (sub.updatedAt > 0) " · ${fmt.format(Date(sub.updatedAt))} 更新" else "")
-            ))
+            )
+            subStatusRefs[sub.id] = statusView
+            inner.addView(statusView)
             inner.addView(row(
                 tonalButton("刷新订阅") { fetchSubscription(sub) },
                 textButton("删除订阅", danger = true) {
@@ -803,6 +888,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun fetchSubscription(sub: Subscription) {
+        if (fetchingSubs.contains(sub.id)) { toast("订阅「${sub.name}」正在拉取"); return }
+        fetchingSubs.add(sub.id)
+        subStatusRefs[sub.id]?.text = "拉取中 …（当前 ${sub.nodeCount} 个节点）"
         toast("正在拉取订阅「${sub.name}」…")
         ioExecutor.execute {
             var conn: HttpURLConnection? = null
@@ -817,6 +905,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val result = Parsers.parseAny(text, sub.name)
                 mainHandler.post {
+                    fetchingSubs.remove(sub.id)
                     nodes.removeAll { it.source == sub.name }
                     val added = mergeNodes(result.nodes)
                     sub.updatedAt = System.currentTimeMillis()
@@ -830,7 +919,11 @@ class MainActivity : AppCompatActivity() {
                         (if (result.failed > 0) "，${result.failed} 条解析失败" else ""))
                 }
             } catch (e: Throwable) {
-                mainHandler.post { toast("订阅拉取失败：${e.message?.take(120)}") }
+                mainHandler.post {
+                    fetchingSubs.remove(sub.id)
+                    refreshSubscriptions()
+                    toast("订阅拉取失败：${e.message?.take(120)}")
+                }
             } finally {
                 runCatching { conn?.disconnect() }
             }
@@ -858,23 +951,46 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** 单节点测连接：TCP + 真连接，立即测并更新徽章（进度在顶部固定栏） */
+    private fun startSingleConnectivity(node: Node) {
+        if (testing || pinging) { toast("正在测试，先停止"); return }
+        toast("正在测连接：${node.title()}")
+        runConnectivity(listOf(node), mode = 0)
+    }
+
     private fun runConnectivity(queue: List<Node>, mode: Int) {
         pinging = true
         stopRequested = false
+        if (::pingStopButton.isInitialized) {
+            pingStopButton.isEnabled = true
+            pingStopButton.alpha = 1f
+        }
         pingProgress.visibility = View.VISIBLE
         pingProgress.isIndeterminate = false
         pingProgress.max = queue.size
         pingProgress.progress = 0
         pingStatusText.text = "正在测试连接 0/${queue.size} …"
+        queue.forEach { it.liveState = 1; it.liveNote = ""; updateNodeBadge(it) }
         TestService.start(this, "批量测试连接中（${queue.size} 个节点）")
         acquireWakeLock()
         AppLog.run("批量连通性开始：${queue.size}个 模式=$mode")
         testExecutor.execute {
             runCatching { Core.init(this) }
+            var okSoFar = 0
+            var failSoFar = 0
             try {
                 val results = connectivity.batch(
-                    queue, mode, settings.fragmentMode, settings.echMode
-                ) { done, total, node, result ->
+                    queue, mode, settings.fragmentMode, settings.echMode,
+                    onStart = { index, total, node ->
+                        mainHandler.post {
+                            node.liveState = 2
+                            updateNodeBadge(node)
+                            pingStatusText.text =
+                                "正在测 $index/$total：${node.title()}" +
+                                    "（通 $okSoFar · 不通 $failSoFar）"
+                        }
+                    },
+                    onProgress = { done, total, node, result ->
                     mainHandler.post {
                         val target = nodes.firstOrNull { it.id == result.nodeId }
                         if (target != null) {
@@ -884,21 +1000,30 @@ class MainActivity : AppCompatActivity() {
                                 if (result.ok) PingStatus.OK else PingStatus.FAIL
                             target.pingCheckedAt = System.currentTimeMillis()
                             target.pingExitIp = result.exitIp
+                            target.pingFailReason = result.error
+                            target.liveState = 0
+                            updateNodeBadge(target)
                         }
+                        if (result.ok) okSoFar++ else failSoFar++
                         pingProgress.progress = done
-                        pingStatusText.text = "测试连接 $done/$total：${node.title()} " +
+                        pingStatusText.text =
+                            "测试连接 $done/$total（通 $okSoFar · 不通 $failSoFar）：${node.title()} " +
                             ConnectivityLogic.gradeText(
                                 if (result.ok) PingStatus.OK else PingStatus.FAIL,
                                 if (result.httpMs > 0) result.httpMs else result.tcpMs
                             )
-                        // 每 5 个或最后一个才刷新列表，避免频繁重建卡片
-                        if (done % 5 == 0 || done == total) {
-                            store.nodes = nodes
-                            refreshNodes()
+                        // 徽章已原地实时更新；只更新计数文案，不整表重建
+                        nodeCountText.text = nodeCountSummary(filteredNodes().size)
+                        if (done % 10 == 0 || done == total) store.nodes = nodes
+                    }
+                    }
+                )
+                mainHandler.post {
+                    queue.forEach {
+                        if (it.liveState == 1 || it.liveState == 2) {
+                            it.liveState = 0; updateNodeBadge(it)
                         }
                     }
-                }
-                mainHandler.post {
                     store.nodes = nodes
                     refreshNodes()
                     val ok = results.count { it.ok }
@@ -914,6 +1039,10 @@ class MainActivity : AppCompatActivity() {
                 pinging = false
                 mainHandler.post {
                     pingProgress.visibility = View.GONE
+                    if (::pingStopButton.isInitialized) {
+                        pingStopButton.isEnabled = false
+                        pingStopButton.alpha = 0.45f
+                    }
                     TestService.stop(this)
                     releaseWakeLock()
                 }
@@ -934,6 +1063,12 @@ class MainActivity : AppCompatActivity() {
         }
         nodeCardContent.addView(currentNodeText)
         nodeCardContent.addView(hint("APP 内嵌 Xray 核心直接连接所选节点测速，不用开 v2rayNG，不开 VPN，不影响其他应用。"))
+        nodeCardContent.addView(tonalButton("测当前节点连接") {
+            val node = currentNode()
+            if (node == null) toast("先导入并选择节点")
+            else startSingleConnectivity(node)
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(dp(4), dp(6), dp(4), dp(4)) } })
         content.addView(card(nodeCardContent))
 
         // 大速度仪表卡
@@ -972,6 +1107,13 @@ class MainActivity : AppCompatActivity() {
             tonalButton("批量测选中") { startBatch(selectedOnly = true) },
             tonalButton("批量测筛选") { startBatch(selectedOnly = false) }
         ))
+        compareCheck = MaterialCheckBox(this).apply {
+            text = "批量测时分片开/关各测一轮对比"
+            isChecked = settings.batchFragmentCompare
+            minHeight = dp(52)
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+        }
+        content.addView(compareCheck)
         content.addView(tonalButton("停止测速") {
             stopRequested = true
             engine.stop()
@@ -1028,13 +1170,6 @@ class MainActivity : AppCompatActivity() {
         content.addView(bodyText("ECH"))
         echSpinner = spinner(listOf("按订阅", "强制关"), settings.echMode)
         content.addView(echSpinner)
-        compareCheck = MaterialCheckBox(this).apply {
-            text = "批量测时分片开/关各测一轮对比"
-            isChecked = settings.batchFragmentCompare
-            minHeight = dp(52)
-            setPadding(dp(4), dp(8), dp(4), dp(8))
-        }
-        content.addView(compareCheck)
 
         content.addView(sectionTitle("结果"))
         resultText = bodyText("暂无结果", 14f)
@@ -1132,6 +1267,24 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun rankingText(records: List<HistoryRecord>): String {
+        val ranked = records.filter { it.error.isBlank() }
+            .sortedByDescending { it.stableMBps }
+        val sb = StringBuilder("批量排名（实时，按稳定平均）：\n")
+        ranked.forEachIndexed { i, r ->
+            sb.append("${i + 1}. ${r.nodeName} ${r.address}:${r.port}")
+                .append(" 分片${if (r.fragmentOn) "开" else "关"}")
+                .append(" 稳定 ${HistoryRecord.fmt(r.stableMBps)} MB/s")
+                .append(" 最大 ${HistoryRecord.fmt(r.maxMBps)} MB/s\n")
+        }
+        val failed = records.filter { it.error.isNotBlank() }
+        if (failed.isNotEmpty()) {
+            sb.append("失败 ${failed.size} 个：")
+                .append(failed.joinToString("、") { "${it.nodeName}(${it.error.take(30)})" })
+        }
+        return sb.toString()
+    }
+
     private fun runQueue(
         queue: List<Node>, duration: Int, connections: Int, cap: Int,
         compareFragment: Boolean
@@ -1145,8 +1298,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
         resultText.text = "测速中 …"
+        queue.forEach { it.liveState = 1; it.liveSpeedMBps = 0.0; updateNodeBadge(it) }
         testProgress.visibility = View.VISIBLE
-        testProgress.isIndeterminate = true
+        testProgress.isIndeterminate = false
+        testProgress.max = queue.size * if (compareFragment) 2 else 1
+        testProgress.progress = 0
         TestService.start(this, "节点测速中（${queue.size} 个节点）")
         acquireWakeLock()
         testExecutor.execute {
@@ -1162,6 +1318,10 @@ class MainActivity : AppCompatActivity() {
                         round++
                         val echOn = XrayConfig.echEnabled(node, settings.echMode)
                         mainHandler.post {
+                            node.liveState = 3
+                            node.liveSpeedMBps = 0.0
+                            updateNodeBadge(node)
+                            testProgress.progress = round - 1
                             curveView.points = emptyList()
                             bigSpeedText.text = "0.00"
                             liveDetailText.text = ""
@@ -1184,6 +1344,8 @@ class MainActivity : AppCompatActivity() {
                                                 "已下载 ${HistoryRecord.fmt(live.downloadedMB)} MB" +
                                                 "｜${HistoryRecord.fmt(live.elapsedSec)} 秒"
                                         curveView.points = live.curve
+                                        node.liveSpeedMBps = live.currentMBps
+                                        updateNodeBadge(node)
                                     }
                                 }
                             },
@@ -1227,8 +1389,24 @@ class MainActivity : AppCompatActivity() {
                                 }
                                 store.nodes = nodes
                             }
-                            lastResultCopy = record.copyText()
-                            resultText.text = record.copyText()
+                            if (outcome.error.isBlank()) {
+                                node.liveState = 4
+                            } else {
+                                node.liveState = 5
+                                node.liveNote = outcome.error
+                            }
+                            updateNodeBadge(node)
+                            testProgress.progress = round
+                            refreshHistory()
+                            refreshCurrentNode()
+                            if (queue.size > 1) {
+                                val rankedText = rankingText(records)
+                                resultText.text = rankedText
+                                lastResultCopy = rankedText
+                            } else {
+                                lastResultCopy = record.copyText()
+                                resultText.text = record.copyText()
+                            }
                         }
                         if (stopRequested) break@outer
                     }
@@ -1245,25 +1423,13 @@ class MainActivity : AppCompatActivity() {
                     phaseText.text = "测速完成（${records.size} 条记录）" +
                         (records.lastOrNull()?.stopReason?.takeIf { it.isNotBlank() }
                             ?.let { " · $it" } ?: "")
+                    queue.forEach {
+                        if (it.liveState == 1 || it.liveState == 3) it.liveState = 0
+                    }
                     if (records.size > 1) {
-                        val ranked = records.filter { it.error.isBlank() }
-                            .sortedByDescending { it.stableMBps }
-                        val sb = StringBuilder("批量排名（按稳定平均）：\n")
-                        ranked.forEachIndexed { i, r ->
-                            sb.append("${i + 1}. ${r.nodeName} ${r.address}:${r.port}")
-                                .append(" 分片${if (r.fragmentOn) "开" else "关"}")
-                                .append(" 稳定 ${HistoryRecord.fmt(r.stableMBps)} MB/s")
-                                .append(" 最大 ${HistoryRecord.fmt(r.maxMBps)} MB/s\n")
-                        }
-                        val failed = records.filter { it.error.isNotBlank() }
-                        if (failed.isNotEmpty()) {
-                            sb.append("失败 ${failed.size} 个：")
-                                .append(failed.joinToString("、") {
-                                    "${it.nodeName}(${it.error.take(30)})"
-                                })
-                        }
-                        resultText.text = sb.toString()
-                        lastResultCopy = sb.toString()
+                        val rankedText = rankingText(records)
+                        resultText.text = rankedText
+                        lastResultCopy = rankedText
                     }
                     refreshNodes()
                     refreshHistory()
@@ -1407,17 +1573,30 @@ class MainActivity : AppCompatActivity() {
             }
         }
         content.addView(autoUpdateSwitch)
-        content.addView(tonalButton("立即检查更新") {
-            toast("正在检查更新 …")
+        val updateStatus = hint("")
+        lateinit var updateButton: MaterialButton
+        updateButton = tonalButton("立即检查更新") {
+            updateButton.isEnabled = false
+            updateButton.text = "检查中 …"
+            updateStatus.text = "正在连接 GitHub 检查新版 …"
             ioExecutor.execute {
                 val info = runCatching { Updater.check(this) }.getOrNull()
                 mainHandler.post {
-                    if (info == null) toast("已是最新版 v${Updater.currentVersion(this)}")
-                    else showUpdateDialog(info)
+                    updateButton.isEnabled = true
+                    updateButton.text = "立即检查更新"
+                    if (info == null) {
+                        updateStatus.text = "已是最新版 v${Updater.currentVersion(this)}"
+                        toast("已是最新版 v${Updater.currentVersion(this)}")
+                    } else {
+                        updateStatus.text = "发现新版 v${info.version}"
+                        showUpdateDialog(info)
+                    }
                 }
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-            setMargins(dp(4), dp(6), dp(4), dp(6)) } })
+            setMargins(dp(4), dp(6), dp(4), dp(6)) } }
+        content.addView(updateButton)
+        content.addView(updateStatus)
 
         content.addView(sectionTitle("日志"))
         content.addView(hint(
@@ -1502,8 +1681,15 @@ class MainActivity : AppCompatActivity() {
         toast("正在下载更新 …")
         ioExecutor.execute {
             try {
+                var lastShown = -10
                 val file = Updater.downloadApk(this, info) { percent ->
-                    mainHandler.post { phaseText.text = "下载更新 $percent%" }
+                    mainHandler.post {
+                        phaseText.text = "下载更新 $percent%"
+                        if (percent - lastShown >= 25) {
+                            lastShown = percent
+                            toast("下载更新 $percent%")
+                        }
+                    }
                 }
                 mainHandler.post {
                     toast("下载完成，调起安装")
