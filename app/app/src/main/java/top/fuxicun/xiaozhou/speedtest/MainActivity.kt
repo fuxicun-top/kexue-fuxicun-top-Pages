@@ -109,9 +109,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var curveView: CurveView
     private lateinit var testProgress: LinearProgressIndicator
     private lateinit var sourceSpinner: Spinner
-    private lateinit var durationEdit: TextInputEditText
-    private lateinit var connectionsEdit: TextInputEditText
-    private lateinit var capEdit: TextInputEditText
+    private lateinit var durationEdit: EditText
+    private lateinit var connectionsEdit: EditText
+    private lateinit var capEdit: EditText
     private lateinit var fragmentSpinner: Spinner
     private lateinit var echSpinner: Spinner
     private lateinit var compareCheck: MaterialCheckBox
@@ -293,7 +293,8 @@ class MainActivity : AppCompatActivity() {
         insetTop = 0
         insetBottom = 0
         minHeight = dp(48)
-        setPadding(dp(14), dp(10), dp(14), dp(10))
+        // 横向内边距收窄，长文案按钮不再被截断
+        setPadding(dp(8), dp(10), dp(8), dp(10))
     }
 
     private fun primaryButton(text: String, onClick: () -> Unit): MaterialButton =
@@ -363,9 +364,13 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.TOP
             }
         }
+        // 用 OutlinedBox 样式资源包装上下文，确保四边描边盒子真渲染
+        // （此前传 defStyleAttr 在真机上只显示下划线）
         val layout = TextInputLayout(
-            this, null,
-            com.google.android.material.R.attr.textInputOutlinedStyle
+            android.view.ContextThemeWrapper(
+                this,
+                com.google.android.material.R.style.Widget_Material3_TextInputLayout_OutlinedBox
+            )
         ).apply {
             hint = hintText
             boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
@@ -385,6 +390,56 @@ class MainActivity : AppCompatActivity() {
             addView(edit)
         }
         return layout to edit
+    }
+
+    /**
+     * 参数小输入框：标签在框上方完整显示（不截断），输入框自绘 outlined 盒子。
+     * 三个并排一行等分（时长/连接数/流量上限），不再两行排布。
+     */
+    private fun paramInput(label: String, value: String): Pair<View, EditText> {
+        val edit = EditText(this).apply {
+            setText(value)
+            textSize = 16f
+            gravity = Gravity.CENTER
+            inputType = InputType.TYPE_CLASS_NUMBER
+            minHeight = dp(52)
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+            setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(color(com.google.android.material.R.attr.colorSurface))
+                setStroke(dp(1), color(com.google.android.material.R.attr.colorOutline))
+            }
+            setOnFocusChangeListener { _, hasFocus ->
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(color(com.google.android.material.R.attr.colorSurface))
+                    setStroke(
+                        dp(if (hasFocus) 2 else 1),
+                        color(
+                            if (hasFocus) com.google.android.material.R.attr.colorPrimary
+                            else com.google.android.material.R.attr.colorOutline
+                        )
+                    )
+                }
+            }
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(4), dp(6), dp(4), dp(6))
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = label
+                textSize = 12.5f
+                maxLines = 1
+                gravity = Gravity.CENTER
+                setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant))
+                setPadding(0, 0, 0, dp(4))
+            })
+            addView(edit)
+        }
+        return column to edit
     }
 
     /** 下拉框：outlined 盒子（边框+容器底色+箭头），明确可点区域 */
@@ -494,8 +549,15 @@ class MainActivity : AppCompatActivity() {
             else -> when (grade) {
                 1, 2, 3, 4 -> {
                     val colors = listOf("#1B7A43", "#7CB342", "#F9A825", "#EF6C00")
-                    val label = if (node.httpPingMs > 0) "${ms}ms" else "TCP ${ms}ms"
-                    listOf(colors[grade - 1], if (grade == 3) "#212121" else "#FFFFFF", label, "0")
+                    // TCP 通但真连接失败：明示部分通，不冒充全通（橙色）
+                    if (node.httpPingMs <= 0 && node.tcpPingMs > 0 &&
+                        node.pingFailReason.isNotBlank()
+                    ) {
+                        listOf("#EF6C00", "#FFFFFF", "TCP ${ms}ms·真连接失败", "0")
+                    } else {
+                        val label = if (node.httpPingMs > 0) "${ms}ms" else "TCP ${ms}ms"
+                        listOf(colors[grade - 1], if (grade == 3) "#212121" else "#FFFFFF", label, "0")
+                    }
                 }
                 5 -> listOf("#C62828", "#FFFFFF",
                     "不通" + if (node.pingFailReason.isNotBlank())
@@ -942,23 +1004,33 @@ class MainActivity : AppCompatActivity() {
             toast(if (selectedOnly) "先勾选节点" else "当前筛选没有节点")
             return
         }
+        showConnectivityModeDialog("批量测试连接（${queue.size} 个节点）", queue)
+    }
+
+    /** 单节点测连接：与批量一样可选模式（TCP+真连接/仅TCP/仅真连接），记住上次选择 */
+    private fun startSingleConnectivity(node: Node) {
+        if (testing || pinging) { toast("正在测试，先停止"); return }
+        showConnectivityModeDialog("测连接：${node.title()}", listOf(node))
+    }
+
+    /** 连通性模式选择弹窗：单选列表默认勾上次选择，点「开始测试」执行并保存选择 */
+    private fun showConnectivityModeDialog(title: String, queue: List<Node>) {
         val modes = arrayOf(
             "TCP + 真连接（推荐，先筛死IP再实测）",
             "仅 TCP Ping（快，只测端口通不通）",
             "仅真连接（经节点实测，最准）"
         )
+        var chosen = settings.connectivityMode.coerceIn(0, 2)
         MaterialAlertDialogBuilder(this)
-            .setTitle("批量测试连接（${queue.size} 个节点）")
-            .setItems(modes) { _, which -> runConnectivity(queue, which) }
+            .setTitle(title)
+            .setSingleChoiceItems(modes, chosen) { _, which -> chosen = which }
+            .setPositiveButton("开始测试") { _, _ ->
+                settings.connectivityMode = chosen
+                store.settings = settings
+                runConnectivity(queue, chosen)
+            }
             .setNegativeButton("取消", null)
             .show()
-    }
-
-    /** 单节点测连接：TCP + 真连接，立即测并更新徽章（进度在顶部固定栏） */
-    private fun startSingleConnectivity(node: Node) {
-        if (testing || pinging) { toast("正在测试，先停止"); return }
-        toast("正在测连接：${node.title()}")
-        runConnectivity(listOf(node), mode = 0)
     }
 
     private fun runConnectivity(queue: List<Node>, mode: Int) {
@@ -1145,25 +1217,16 @@ class MainActivity : AppCompatActivity() {
                 store.settings = settings
             }
         }
-        content.addView(bodyText("单节点参数"))
+        content.addView(bodyText("单节点参数（连接数 1-16）"))
         val (durationLayout, duration) =
-            input("时长（秒）", settings.durationSec.toString(), number = true)
+            paramInput("时长（秒）", settings.durationSec.toString())
         val (connectionsLayout, connections) =
-            input("连接数（1-16）", settings.connections.toString(), number = true)
+            paramInput("连接数", settings.connections.toString())
         val (capLayout, cap) =
-            input("流量上限（MB）", settings.capMB.toString(), number = true)
+            paramInput("流量上限（MB）", settings.capMB.toString())
         durationEdit = duration; connectionsEdit = connections; capEdit = cap
-        durationLayout.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-            setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        connectionsLayout.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-            setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        capLayout.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-            setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        content.addView(row(durationLayout, connectionsLayout))
-        content.addView(capLayout.apply {
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        })
+        // 一行三等分排完，不再两行
+        content.addView(row(durationLayout, connectionsLayout, capLayout))
 
         content.addView(bodyText("TLS 分片"))
         fragmentSpinner = spinner(
@@ -1535,22 +1598,13 @@ class MainActivity : AppCompatActivity() {
         content.addView(sectionTitle("批量测速默认参数"))
         content.addView(hint("每节点时长（秒）/ 连接数 / 流量上限（MB），批量测速时使用。"))
         val (bdLayout, batchDuration) =
-            input("时长（秒）", settings.batchDurationSec.toString(), number = true)
+            paramInput("时长（秒）", settings.batchDurationSec.toString())
         val (bcLayout, batchConnections) =
-            input("连接数", settings.batchConnections.toString(), number = true)
+            paramInput("连接数", settings.batchConnections.toString())
         val (bcapLayout, batchCap) =
-            input("上限（MB）", settings.batchCapMB.toString(), number = true)
-        bdLayout.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-            setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        bcLayout.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-            setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        bcapLayout.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-            setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        content.addView(row(bdLayout, bcLayout))
-        content.addView(bcapLayout.apply {
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        })
+            paramInput("流量上限（MB）", settings.batchCapMB.toString())
+        // 一行三等分排完，不再两行
+        content.addView(row(bdLayout, bcLayout, bcapLayout))
         content.addView(tonalButton("保存批量参数") {
             settings.batchDurationSec =
                 batchDuration.text.toString().toIntOrNull()?.coerceIn(3, 120) ?: 10
@@ -1620,11 +1674,11 @@ class MainActivity : AppCompatActivity() {
                 if (AppLog.hasCrash()) "（检测到崩溃日志）" else ""
         ))
         content.addView(row(
-            tonalButton("查看运行日志") { showLogDialog("运行日志", AppLog.readRun()) },
-            tonalButton("查看崩溃日志") { showLogDialog("崩溃日志", AppLog.readCrash()) }
+            tonalButton("运行日志") { showLogDialog("运行日志", AppLog.readRun()) },
+            tonalButton("崩溃日志") { showLogDialog("崩溃日志", AppLog.readCrash()) }
         ))
         content.addView(row(
-            tonalButton("复制崩溃日志") { copyToClipboard(AppLog.readCrash()) },
+            tonalButton("复制日志") { copyToClipboard(AppLog.readCrash()) },
             tonalButton("清空日志") {
                 AppLog.clearAll()
                 toast("日志已清空")

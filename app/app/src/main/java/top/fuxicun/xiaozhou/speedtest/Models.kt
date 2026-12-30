@@ -171,7 +171,8 @@ data class AppSettings(
     var fragmentMode: Int = 0,          // 0 自动(按订阅) 1 开 2 关
     var echMode: Int = 0,               // 0 按订阅 1 强制关
     var batchFragmentCompare: Boolean = false,
-    var autoCheckUpdate: Boolean = true
+    var autoCheckUpdate: Boolean = true,
+    var connectivityMode: Int = 0       // 连通性测试模式 0 TCP+真连接 1 仅TCP 2 仅真连接（记住上次选择）
 )
 
 /** 版本号比较：a>b 返回正数 */
