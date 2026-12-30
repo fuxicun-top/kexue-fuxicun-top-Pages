@@ -131,6 +131,7 @@ fun parseReleasesForUpdate(text: String, current: String): UpdateInfo? {
         if (best != null && compareAppVersion(version, best.version) <= 0) continue
         var apkUrl = ""
         var apkSize = 0L
+        var apkSha256 = ""
         val assets = r.getAsJsonArray("assets")
         if (assets != null) {
             for (a in assets) {
@@ -139,6 +140,8 @@ fun parseReleasesForUpdate(text: String, current: String): UpdateInfo? {
                 if (name.endsWith(".apk")) {
                     apkUrl = asset.get("browser_download_url")?.asString ?: ""
                     apkSize = asset.get("size")?.asLong ?: 0L
+                    apkSha256 = (asset.get("digest")?.asString ?: "")
+                        .removePrefix("sha256:").trim().lowercase()
                     break
                 }
             }
@@ -149,7 +152,8 @@ fun parseReleasesForUpdate(text: String, current: String): UpdateInfo? {
             notes = r.get("body")?.asString ?: "",
             apkUrl = apkUrl,
             apkSize = apkSize,
-            releaseUrl = r.get("html_url")?.asString ?: ""
+            releaseUrl = r.get("html_url")?.asString ?: "",
+            apkSha256 = apkSha256
         )
     }
     return best
