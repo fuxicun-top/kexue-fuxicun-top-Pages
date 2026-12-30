@@ -175,8 +175,11 @@ class MainActivity : AppCompatActivity() {
         ioExecutor.execute { runCatching { Core.init(this) } }
         if (settings.autoCheckUpdate) {
             ioExecutor.execute {
-                val info = runCatching { Updater.check(this) }.getOrNull()
-                if (info != null) mainHandler.post { showUpdateDialog(info) }
+                // 启动自动检查：失败静默（只记日志），有新版才弹窗
+                val result = runCatching { Updater.check(this) }.getOrNull()
+                if (result is UpdateCheckResult.Available) {
+                    mainHandler.post { showUpdateDialog(result.info) }
+                }
             }
         }
     }
@@ -1580,16 +1583,29 @@ class MainActivity : AppCompatActivity() {
             updateButton.text = "检查中 …"
             updateStatus.text = "正在连接 GitHub 检查新版 …"
             ioExecutor.execute {
-                val info = runCatching { Updater.check(this) }.getOrNull()
+                val result = runCatching {
+                    Updater.check(this) { stage ->
+                        mainHandler.post { updateStatus.text = stage }
+                    }
+                }.getOrElse {
+                    UpdateCheckResult.Failed(describeUpdateError(it))
+                }
                 mainHandler.post {
                     updateButton.isEnabled = true
                     updateButton.text = "立即检查更新"
-                    if (info == null) {
-                        updateStatus.text = "已是最新版 v${Updater.currentVersion(this)}"
-                        toast("已是最新版 v${Updater.currentVersion(this)}")
-                    } else {
-                        updateStatus.text = "发现新版 v${info.version}"
-                        showUpdateDialog(info)
+                    when (result) {
+                        is UpdateCheckResult.Available -> {
+                            updateStatus.text = "发现新版 v${result.info.version}"
+                            showUpdateDialog(result.info)
+                        }
+                        is UpdateCheckResult.UpToDate -> {
+                            updateStatus.text = "已是最新版 v${result.currentVersion}"
+                            toast("已是最新版 v${result.currentVersion}")
+                        }
+                        is UpdateCheckResult.Failed -> {
+                            updateStatus.text = "检查失败：${result.reason}，可重试"
+                            toast("检查更新失败：${result.reason}")
+                        }
                     }
                 }
             }
