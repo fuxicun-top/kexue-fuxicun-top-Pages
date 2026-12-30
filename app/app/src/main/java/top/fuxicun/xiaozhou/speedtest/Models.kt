@@ -76,7 +76,8 @@ data class Subscription(
     var name: String = "",
     var url: String = "",
     var updatedAt: Long = 0,
-    var nodeCount: Int = 0
+    var nodeCount: Int = 0,         // 列表中实际节点数（去重后）
+    var dupCount: Int = 0           // 订阅中重复条目数（已合并，明示给用户）
 )
 
 data class HistoryRecord(
@@ -102,7 +103,10 @@ data class HistoryRecord(
     var exitIp: String = "",
     var exitLoc: String = "",
     var exitColo: String = "",
-    var error: String = ""
+    var error: String = "",
+    var stopReason: String = "",       // 停止原因（时长到/流量上限/用户停止…）
+    var limitDurationSec: Int = 0,     // 本次参数：时长上限
+    var limitCapMB: Int = 0            // 本次参数：流量上限
 ) {
     fun copyText(): String {
         val sb = StringBuilder()
@@ -125,6 +129,11 @@ data class HistoryRecord(
                 .append("｜平均 ").append(fmt(avgMBps)).append(" MB/s").append('\n')
             sb.append("下载 ").append(fmt(downloadedMB)).append(" MB / ")
                 .append(fmt(durationSec)).append(" 秒")
+            if (limitDurationSec > 0) {
+                sb.append("\n参数：时长 ").append(limitDurationSec).append("秒 · 连接 ")
+                    .append(connections).append(" · 上限 ").append(limitCapMB).append("MB")
+            }
+            if (stopReason.isNotBlank()) sb.append("\n停止原因：").append(stopReason)
             if (latencyMinMs >= 0) sb.append("｜延迟 最小 ").append(latencyMinMs)
                 .append("ms 中位 ").append(latencyMedianMs).append("ms")
             sb.append('\n')

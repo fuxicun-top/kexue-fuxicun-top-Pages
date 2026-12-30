@@ -18,6 +18,10 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AlphaAnimation
+import android.view.animation.TranslateAnimation
+import android.view.animation.AnimationSet
+import android.view.animation.DecelerateInterpolator
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -131,6 +135,10 @@ class MainActivity : AppCompatActivity() {
         root.addView(contentFrame, LinearLayout.LayoutParams(-1, 0, 1f))
         bottomNav = BottomNavigationView(this).apply {
             inflateMenu(R.menu.bottom_nav)
+            labelVisibilityMode =
+                com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_LABELED
+            setBackgroundColor(color(com.google.android.material.R.attr.colorSurface))
+            elevation = dp(8).toFloat()
             setOnItemSelectedListener { item ->
                 showPage(
                     when (item.itemId) {
@@ -230,7 +238,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun showPage(index: Int) {
         pages.forEachIndexed { i, page ->
-            page.visibility = if (i == index) View.VISIBLE else View.GONE
+            val show = i == index
+            if (show && page.visibility != View.VISIBLE) {
+                page.visibility = View.VISIBLE
+                page.startAnimation(AnimationSet(true).apply {
+                    addAnimation(AlphaAnimation(0f, 1f))
+                    addAnimation(TranslateAnimation(0f, 0f, dp(14).toFloat(), 0f))
+                    duration = 220
+                    interpolator = DecelerateInterpolator()
+                })
+            } else if (!show) {
+                page.visibility = View.GONE
+            }
         }
         if (index == 1) refreshCurrentNode()
         if (index == 2) refreshHistory()
@@ -258,12 +277,23 @@ class MainActivity : AppCompatActivity() {
         setPadding(dp(4), dp(2), dp(4), dp(8))
     }
 
+    private fun MaterialButton.noClip() {
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        insetTop = 0
+        insetBottom = 0
+        minHeight = dp(48)
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+    }
+
     private fun primaryButton(text: String, onClick: () -> Unit): MaterialButton =
         MaterialButton(this).apply {
             this.text = text
             textSize = 15f
             cornerRadius = dp(14)
-            layoutParams = LinearLayout.LayoutParams(-1, dp(52)).apply {
+            noClip()
+            minHeight = dp(54)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 setMargins(dp(4), dp(6), dp(4), dp(6))
             }
             setOnClickListener { onClick() }
@@ -278,19 +308,34 @@ class MainActivity : AppCompatActivity() {
                 color(com.google.android.material.R.attr.colorSecondaryContainer)
             )
             setTextColor(color(com.google.android.material.R.attr.colorOnSecondaryContainer))
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+            noClip()
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                 setMargins(dp(4), dp(6), dp(4), dp(6))
             }
             setOnClickListener { onClick() }
         }
 
-    private fun textButton(text: String, onClick: () -> Unit): MaterialButton =
+    /** 次要操作：outlined 容器按钮，可点区域一目了然（不再用纯文字按钮） */
+    private fun textButton(
+        text: String, danger: Boolean = false, onClick: () -> Unit
+    ): MaterialButton =
         MaterialButton(
             this, null,
-            com.google.android.material.R.attr.borderlessButtonStyle
+            com.google.android.material.R.attr.materialButtonOutlinedStyle
         ).apply {
             this.text = text
             textSize = 14f
+            cornerRadius = dp(12)
+            noClip()
+            minHeight = dp(44)
+            if (danger) {
+                val red = color(com.google.android.material.R.attr.colorError)
+                setTextColor(red)
+                strokeColor = android.content.res.ColorStateList.valueOf(red)
+            }
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(4), dp(6), dp(4), dp(6))
+            }
             setOnClickListener { onClick() }
         }
 
@@ -313,6 +358,8 @@ class MainActivity : AppCompatActivity() {
             com.google.android.material.R.attr.textInputOutlinedStyle
         ).apply {
             hint = hintText
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            boxBackgroundColor = color(com.google.android.material.R.attr.colorSurface)
             setBoxCornerRadii(dp(14).toFloat(), dp(14).toFloat(), dp(14).toFloat(), dp(14).toFloat())
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 setMargins(dp(4), dp(6), dp(4), dp(6))
@@ -322,13 +369,41 @@ class MainActivity : AppCompatActivity() {
         return layout to edit
     }
 
+    /** 下拉框：outlined 盒子（边框+容器底色+箭头），明确可点区域 */
     private fun spinner(items: List<String>, selected: Int = 0): Spinner = Spinner(this).apply {
-        adapter = ArrayAdapter(
-            this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items
-        )
+        adapter = object : ArrayAdapter<String>(
+            this@MainActivity, android.R.layout.simple_spinner_item, items
+        ) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val v = super.getView(position, convertView, parent) as TextView
+                v.textSize = 15f
+                v.maxLines = 1
+                v.ellipsize = android.text.TextUtils.TruncateAt.END
+                v.setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
+                v.setPadding(dp(14), dp(12), dp(36), dp(12))
+                return v
+            }
+            override fun getDropDownView(
+                position: Int, convertView: View?, parent: ViewGroup
+            ): View {
+                val v = super.getDropDownView(position, convertView, parent) as TextView
+                v.textSize = 15f
+                v.setPadding(dp(16), dp(14), dp(16), dp(14))
+                return v
+            }
+        }.apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
         setSelection(selected.coerceIn(0, items.size - 1))
-        layoutParams = LinearLayout.LayoutParams(-1, dp(52))
-        setPadding(dp(8), 0, dp(8), 0)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(color(com.google.android.material.R.attr.colorSurface))
+            setStroke(dp(1), color(com.google.android.material.R.attr.colorOutline))
+        }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(dp(4), dp(6), dp(4), dp(6))
+        }
+        minimumHeight = dp(52)
     }
 
     private fun row(vararg views: View): LinearLayout = LinearLayout(this).apply {
@@ -339,7 +414,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun card(content: View): MaterialCardView = MaterialCardView(this).apply {
         radius = dp(18).toFloat()
-        cardElevation = 0f
+        cardElevation = dp(1).toFloat()
         strokeWidth = dp(1)
         strokeColor = color(com.google.android.material.R.attr.colorOutline)
         setCardBackgroundColor(color(com.google.android.material.R.attr.colorSurface))
@@ -371,7 +446,8 @@ class MainActivity : AppCompatActivity() {
         textSize = 12f
         isClickable = false
         isCheckable = false
-        chipMinHeight = dp(28).toFloat()
+        chipMinHeight = dp(32).toFloat()
+        setEnsureMinTouchTargetSize(false)
     }
 
     /** 延迟徽章：颜色分级 */
@@ -438,7 +514,7 @@ class MainActivity : AppCompatActivity() {
             pasteEdit.setText("")
             toast("导入 $added 个节点（${result.format}），重复跳过 ${result.nodes.size - added}，失败 ${result.failed} 行")
             refreshNodes()
-        }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(48)).apply {
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6)) } })
 
         content.addView(sectionTitle("节点列表"))
@@ -464,8 +540,8 @@ class MainActivity : AppCompatActivity() {
         pingStatusText = hint("")
         pingCardContent.addView(pingStatusText)
         pingCardContent.addView(row(
-            tonalButton("测试连接（当前筛选）") { startConnectivity(selectedOnly = false) },
-            tonalButton("测试连接（选中）") { startConnectivity(selectedOnly = true) }
+            tonalButton("测当前筛选") { startConnectivity(selectedOnly = false) },
+            tonalButton("测选中节点") { startConnectivity(selectedOnly = true) }
         ))
         pingCardContent.addView(row(
             tonalButton("停止测试") {
@@ -490,8 +566,8 @@ class MainActivity : AppCompatActivity() {
             spinner(listOf("全部传输", "WS", "XHTTP", "gRPC", "TCP", "UDP"))
                 .also { networkSpinner = it }
         )
-        protocolSpinner.layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
-        networkSpinner.layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
+        protocolSpinner.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) }
+        networkSpinner.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) }
         content.addView(filterRow)
         sortSpinner = spinner(listOf("按导入顺序", "按延迟（真连接）", "按上次稳定速度", "按名称"))
         content.addView(sortSpinner)
@@ -511,7 +587,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(HorizontalScrollView(this).apply { addView(chipRow) })
 
         content.addView(row(
-            tonalButton("筛选/排序") { refreshNodes() },
+            tonalButton("应用筛选") { refreshNodes() },
             tonalButton("全选当前") {
                 filteredNodes().forEach { selectedIds.add(it.id) }
                 refreshNodes()
@@ -522,7 +598,7 @@ class MainActivity : AppCompatActivity() {
         ))
         nodeListLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(nodeListLayout)
-        content.addView(textButton("删除全部节点") {
+        content.addView(textButton("删除全部节点", danger = true) {
             MaterialAlertDialogBuilder(this)
                 .setTitle("删除全部节点？")
                 .setMessage("节点列表将清空，测速历史不受影响。")
@@ -562,14 +638,18 @@ class MainActivity : AppCompatActivity() {
         return list
     }
 
+    private fun nodeCountSummary(shown: Int): String {
+        val okCount = nodes.count { it.pingStatus == PingStatus.OK }
+        val failCount = nodes.count { it.pingStatus == PingStatus.FAIL }
+        return "共 ${nodes.size} 个节点，显示 $shown 个，已选 ${selectedIds.size} 个" +
+            "｜连通 $okCount · 不通 $failCount · 未测 ${nodes.size - okCount - failCount}" +
+            "\n点节点卡片设为当前测速节点。"
+    }
+
     private fun refreshNodes() {
         if (!::nodeListLayout.isInitialized) return
         val list = filteredNodes()
-        val okCount = nodes.count { it.pingStatus == PingStatus.OK }
-        val failCount = nodes.count { it.pingStatus == PingStatus.FAIL }
-        nodeCountText.text = "共 ${nodes.size} 个节点，显示 ${list.size} 个，已选 ${selectedIds.size} 个" +
-            "｜连通 $okCount · 不通 $failCount · 未测 ${nodes.size - okCount - failCount}" +
-            "\n点节点卡片设为当前测速节点。"
+        nodeCountText.text = nodeCountSummary(list.size)
         nodeListLayout.removeAllViews()
         if (list.isEmpty()) {
             nodeListLayout.addView(card(LinearLayout(this).apply {
@@ -586,41 +666,50 @@ class MainActivity : AppCompatActivity() {
             }))
             return
         }
-        for (node in list) {
+        for ((index, node) in list.withIndex()) {
             val inner = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(12), dp(10), dp(12))
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(12))
             }
+            // 标题行：复选框 + 名称（最多两行完整显示）+ 延迟徽章
             val check = MaterialCheckBox(this).apply {
                 isChecked = selectedIds.contains(node.id)
+                contentDescription = "选择节点 ${node.title()}"
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) selectedIds.add(node.id) else selectedIds.remove(node.id)
+                    nodeCountText.text = nodeCountSummary(list.size)
                 }
             }
-            inner.addView(check)
-            val texts = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            }
-            val titleRow = row(
-                bodyText(
-                    (if (node.id == currentNodeId) "● " else "") + node.title(), 16f
-                ).apply {
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                },
-                pingBadge(node)
-            )
-            texts.addView(titleRow)
-            texts.addView(hint(node.endpoint()).apply {
-                setPadding(dp(4), 0, dp(4), dp(2))
-            })
-            val tags = LinearLayout(this).apply {
+            val titleRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
+            titleRow.addView(check)
+            titleRow.addView(bodyText(node.title(), 16.5f).apply {
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(2), dp(8), dp(2))
+            })
+            titleRow.addView(pingBadge(node))
+            inner.addView(titleRow)
+            // address:端口 等宽单行，中间省略不拆端口
+            inner.addView(hint(node.endpoint()).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 13.5f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                setPadding(dp(52), 0, dp(4), dp(6))
+            })
+            // 标签流式换行，完整显示
+            val tags = ChipGroup(this).apply {
+                isSingleLine = false
+                chipSpacingHorizontal = dp(6)
+                chipSpacingVertical = dp(4)
+                setPadding(dp(48), 0, 0, dp(4))
+            }
+            if (node.id == currentNodeId) tags.addView(chip("● 当前节点"))
             tags.addView(chip(node.protocol.uppercase() +
                 if (node.network.isNotBlank() && node.protocol != "wireguard")
                     " · ${node.network.uppercase()}" else ""))
@@ -630,23 +719,22 @@ class MainActivity : AppCompatActivity() {
             if (node.lastStableMBps >= 0) {
                 tags.addView(chip("稳定 ${HistoryRecord.fmt(node.lastStableMBps)} MB/s"))
             }
-            texts.addView(HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(tags)
-            })
-            inner.addView(texts)
-            inner.addView(textButton("测速") {
-                currentNodeId = node.id
-                bottomNav.selectedItemId = R.id.nav_test
-                showPage(1)
-                startSingleTest()
-            })
-            inner.addView(textButton("删") {
-                nodes.remove(node)
-                selectedIds.remove(node.id)
-                store.nodes = nodes
-                refreshNodes()
-            })
+            inner.addView(tags)
+            // 操作行：底部整行按钮，不再挤占信息区
+            inner.addView(row(
+                tonalButton("测速") {
+                    currentNodeId = node.id
+                    bottomNav.selectedItemId = R.id.nav_test
+                    showPage(1)
+                    startSingleTest()
+                },
+                textButton("删除", danger = true) {
+                    nodes.remove(node)
+                    selectedIds.remove(node.id)
+                    store.nodes = nodes
+                    refreshNodes()
+                }
+            ))
             val nodeCard = card(inner)
             if (node.id == currentNodeId) {
                 nodeCard.strokeColor =
@@ -658,6 +746,11 @@ class MainActivity : AppCompatActivity() {
                 currentNodeId = node.id
                 toast("当前节点：${node.title()}")
                 refreshNodes(); refreshCurrentNode()
+            }
+            if (index < 12) {
+                nodeCard.alpha = 0f
+                nodeCard.animate().alpha(1f).setDuration(240)
+                    .setStartDelay((index * 28).toLong()).start()
             }
             nodeListLayout.addView(nodeCard)
         }
@@ -681,19 +774,31 @@ class MainActivity : AppCompatActivity() {
         subListLayout.removeAllViews()
         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
         for (sub in subscriptions) {
-            val line = row(
-                bodyText(
-                    "${sub.name}（${sub.nodeCount} 个节点" +
-                        (if (sub.updatedAt > 0) "，${fmt.format(Date(sub.updatedAt))} 更新" else "") + "）"
-                ).apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
-                textButton("刷新") { fetchSubscription(sub) },
-                textButton("删除") {
+            val inner = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(12), dp(16), dp(10))
+            }
+            inner.addView(bodyText(sub.name, 16f).apply {
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            inner.addView(hint(
+                "${sub.nodeCount} 个节点" +
+                    (if (sub.dupCount > 0)
+                        "（订阅共 ${sub.nodeCount + sub.dupCount} 条，${sub.dupCount} 条重复已合并）"
+                    else "") +
+                    (if (sub.updatedAt > 0) " · ${fmt.format(Date(sub.updatedAt))} 更新" else "")
+            ))
+            inner.addView(row(
+                tonalButton("刷新订阅") { fetchSubscription(sub) },
+                textButton("删除订阅", danger = true) {
                     subscriptions.remove(sub)
                     store.subscriptions = subscriptions
                     refreshSubscriptions()
                 }
-            )
-            subListLayout.addView(line)
+            ))
+            subListLayout.addView(card(inner))
         }
     }
 
@@ -715,10 +820,14 @@ class MainActivity : AppCompatActivity() {
                     nodes.removeAll { it.source == sub.name }
                     val added = mergeNodes(result.nodes)
                     sub.updatedAt = System.currentTimeMillis()
-                    sub.nodeCount = result.nodes.size
+                    // 订阅条数与列表实际节点数对齐明示：重复条目合并数单独记录
+                    sub.nodeCount = nodes.count { it.source == sub.name }
+                    sub.dupCount = (result.nodes.size - sub.nodeCount).coerceAtLeast(0)
                     store.subscriptions = subscriptions
                     refreshSubscriptions(); refreshNodes(); refreshCurrentNode()
-                    toast("订阅「${sub.name}」拉取完成：${result.nodes.size} 个节点，新增 $added")
+                    toast("订阅「${sub.name}」拉取完成：共 ${result.nodes.size} 条，实际 ${sub.nodeCount} 个节点" +
+                        (if (sub.dupCount > 0) "，${sub.dupCount} 条重复已合并" else "") +
+                        (if (result.failed > 0) "，${result.failed} 条解析失败" else ""))
                 }
             } catch (e: Throwable) {
                 mainHandler.post { toast("订阅拉取失败：${e.message?.take(120)}") }
@@ -861,14 +970,14 @@ class MainActivity : AppCompatActivity() {
         content.addView(primaryButton("测当前节点") { startSingleTest() })
         content.addView(row(
             tonalButton("批量测选中") { startBatch(selectedOnly = true) },
-            tonalButton("批量测当前筛选") { startBatch(selectedOnly = false) }
+            tonalButton("批量测筛选") { startBatch(selectedOnly = false) }
         ))
         content.addView(tonalButton("停止测速") {
             stopRequested = true
             engine.stop()
             connectivity.stop()
             phaseText.text = "正在停止 …"
-        }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(48)).apply {
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6)) } })
         content.addView(hint(
             "批量测速默认只测连通性通过的节点，不通的自动跳过。" +
@@ -895,7 +1004,7 @@ class MainActivity : AppCompatActivity() {
         val (durationLayout, duration) =
             input("时长（秒）", settings.durationSec.toString(), number = true)
         val (connectionsLayout, connections) =
-            input("连接数", settings.connections.toString(), number = true)
+            input("连接数（1-16）", settings.connections.toString(), number = true)
         val (capLayout, cap) =
             input("流量上限（MB）", settings.capMB.toString(), number = true)
         durationEdit = duration; connectionsEdit = connections; capEdit = cap
@@ -905,7 +1014,11 @@ class MainActivity : AppCompatActivity() {
             setMargins(dp(4), dp(6), dp(4), dp(6)) }
         capLayout.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        content.addView(row(durationLayout, connectionsLayout, capLayout))
+        content.addView(row(durationLayout, connectionsLayout))
+        content.addView(capLayout.apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(dp(4), dp(6), dp(4), dp(6)) }
+        })
 
         content.addView(bodyText("TLS 分片"))
         fragmentSpinner = spinner(
@@ -918,6 +1031,8 @@ class MainActivity : AppCompatActivity() {
         compareCheck = MaterialCheckBox(this).apply {
             text = "批量测时分片开/关各测一轮对比"
             isChecked = settings.batchFragmentCompare
+            minHeight = dp(52)
+            setPadding(dp(4), dp(8), dp(4), dp(8))
         }
         content.addView(compareCheck)
 
@@ -931,7 +1046,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(tonalButton("复制本次结果") {
             if (lastResultCopy.isBlank()) toast("还没有结果")
             else copyToClipboard(lastResultCopy)
-        }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(48)).apply {
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6)) } })
         return pageScroll(content)
     }
@@ -957,13 +1072,22 @@ class MainActivity : AppCompatActivity() {
         settings.batchFragmentCompare = compareCheck.isChecked
         store.settings = settings
         return if (batch) {
-            Triple(settings.batchDurationSec, settings.batchConnections, settings.batchCapMB)
-        } else {
             Triple(
-                durationEdit.text.toString().toIntOrNull()?.coerceIn(3, 120) ?: 20,
-                connectionsEdit.text.toString().toIntOrNull()?.coerceIn(1, 8) ?: 4,
-                capEdit.text.toString().toIntOrNull()?.coerceIn(10, 2000) ?: 200
+                settings.batchDurationSec,
+                settings.batchConnections.coerceIn(1, 16),
+                settings.batchCapMB
             )
+        } else {
+            // 单节点参数只读单节点输入框并持久化，绝不串用批量参数
+            val rawConn = connectionsEdit.text.toString().toIntOrNull() ?: 4
+            if (rawConn > 16) toast("连接数上限 16，已按 16 执行")
+            settings.durationSec =
+                durationEdit.text.toString().toIntOrNull()?.coerceIn(3, 600) ?: 20
+            settings.connections = rawConn.coerceIn(1, 16)
+            settings.capMB =
+                capEdit.text.toString().toIntOrNull()?.coerceIn(10, 10000) ?: 200
+            store.settings = settings
+            Triple(settings.durationSec, settings.connections, settings.capMB)
         }
     }
 
@@ -1083,7 +1207,9 @@ class MainActivity : AppCompatActivity() {
                             latencyMinMs = outcome.latencyMinMs,
                             latencyMedianMs = outcome.latencyMedianMs,
                             exitIp = outcome.exitIp, exitLoc = outcome.exitLoc,
-                            exitColo = outcome.exitColo, error = outcome.error
+                            exitColo = outcome.exitColo, error = outcome.error,
+                            stopReason = outcome.stopReason,
+                            limitDurationSec = duration, limitCapMB = cap
                         )
                         records.add(record)
                         mainHandler.post {
@@ -1116,7 +1242,9 @@ class MainActivity : AppCompatActivity() {
                     testProgress.visibility = View.GONE
                     TestService.stop(this)
                     releaseWakeLock()
-                    phaseText.text = "测速完成（${records.size} 条记录）"
+                    phaseText.text = "测速完成（${records.size} 条记录）" +
+                        (records.lastOrNull()?.stopReason?.takeIf { it.isNotBlank() }
+                            ?.let { " · $it" } ?: "")
                     if (records.size > 1) {
                         val ranked = records.filter { it.error.isBlank() }
                             .sortedByDescending { it.stableMBps }
@@ -1201,6 +1329,7 @@ class MainActivity : AppCompatActivity() {
             historyLayout.addView(card(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
                 setPadding(dp(20), dp(28), dp(20), dp(28))
                 addView(bodyText("暂无记录", 16f).apply { gravity = Gravity.CENTER })
                 addView(hint("测速完成后结果会出现在这里").apply {
@@ -1223,7 +1352,7 @@ class MainActivity : AppCompatActivity() {
             ))
             inner.addView(row(
                 textButton("复制") { copyToClipboard(record.copyText()) },
-                textButton("删除") {
+                textButton("删除", danger = true) {
                     history.remove(record); store.history = history; refreshHistory()
                 }
             ))
@@ -1248,23 +1377,29 @@ class MainActivity : AppCompatActivity() {
             setMargins(dp(4), dp(6), dp(4), dp(6)) }
         bcapLayout.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        content.addView(row(bdLayout, bcLayout, bcapLayout))
+        content.addView(row(bdLayout, bcLayout))
+        content.addView(bcapLayout.apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(dp(4), dp(6), dp(4), dp(6)) }
+        })
         content.addView(tonalButton("保存批量参数") {
             settings.batchDurationSec =
                 batchDuration.text.toString().toIntOrNull()?.coerceIn(3, 120) ?: 10
             settings.batchConnections =
-                batchConnections.text.toString().toIntOrNull()?.coerceIn(1, 8) ?: 4
+                batchConnections.text.toString().toIntOrNull()?.coerceIn(1, 16) ?: 4
             settings.batchCapMB =
                 batchCap.text.toString().toIntOrNull()?.coerceIn(10, 2000) ?: 50
             store.settings = settings
             toast("已保存")
-        }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(48)).apply {
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6)) } })
 
         content.addView(sectionTitle("更新"))
         val autoUpdateSwitch = SwitchMaterial(this).apply {
             text = "启动时自动检查更新"
             isChecked = settings.autoCheckUpdate
+            minHeight = dp(56)
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
             setPadding(dp(4), dp(8), dp(4), dp(8))
             setOnCheckedChangeListener { _, checked ->
                 settings.autoCheckUpdate = checked
@@ -1281,7 +1416,7 @@ class MainActivity : AppCompatActivity() {
                     else showUpdateDialog(info)
                 }
             }
-        }.apply { layoutParams = LinearLayout.LayoutParams(-1, dp(48)).apply {
+        }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6)) } })
 
         content.addView(sectionTitle("日志"))
@@ -1420,10 +1555,19 @@ class CurveView(context: Context) : View(context) {
         val maxValue = (points.maxOrNull() ?: 1.0).coerceAtLeast(1.0)
         val stepX = width.toFloat() / (points.size - 1).coerceAtLeast(1)
         val path = android.graphics.Path()
+        var prevX = 0f
+        var prevY = 0f
         points.forEachIndexed { i, v ->
             val x = i * stepX
             val y = height - (v / maxValue).toFloat() * (height - 24) - 12
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            if (i == 0) {
+                path.moveTo(x, y)
+            } else {
+                // 二次贝塞尔平滑曲线
+                path.quadTo(prevX, prevY, (prevX + x) / 2f, (prevY + y) / 2f)
+                if (i == points.size - 1) path.lineTo(x, y)
+            }
+            prevX = x; prevY = y
         }
         val fillPath = android.graphics.Path(path)
         fillPath.lineTo(width.toFloat(), height.toFloat())

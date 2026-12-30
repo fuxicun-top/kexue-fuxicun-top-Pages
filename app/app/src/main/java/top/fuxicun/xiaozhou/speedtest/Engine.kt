@@ -49,7 +49,8 @@ data class TestOutcome(
     val exitIp: String,
     val exitLoc: String,
     val exitColo: String,
-    val error: String
+    val error: String,
+    val stopReason: String = ""
 )
 
 /**
@@ -65,6 +66,7 @@ data class TestOutcome(
  */
 class Engine {
     private val stopFlag = AtomicBoolean(false)
+    @Volatile private var lastStopReason: String = ""
     private val activeConns: MutableSet<HttpURLConnection> =
         Collections.synchronizedSet(mutableSetOf())
 
@@ -120,7 +122,7 @@ class Engine {
             exitIp = exit.first; exitLoc = exit.second; exitColo = exit.third
             AppLog.run("延迟最小=${latencyMin}ms 中位=${latencyMedian}ms 出口=$exitIp $exitLoc $exitColo")
 
-            onPhase("下载测速中 …")
+            onPhase("下载测速中（时长 ${durationSec}秒 · $connections 连接 · 上限 ${capMB}MB）…")
             val result = download(proxy, source, durationSec, connections, capMB, onLive)
             AppLog.run(
                 "测速完成 最大=${"%.2f".format(result[0])} 稳定=${"%.2f".format(result[1])}" +
@@ -130,7 +132,8 @@ class Engine {
                 maxMBps = result[0], stableMBps = result[1], avgMBps = result[2],
                 downloadedMB = result[3], durationSec = result[4],
                 latencyMinMs = latencyMin, latencyMedianMs = latencyMedian,
-                exitIp = exitIp, exitLoc = exitLoc, exitColo = exitColo, error = ""
+                exitIp = exitIp, exitLoc = exitLoc, exitColo = exitColo, error = "",
+                stopReason = lastStopReason
             )
         } catch (e: Throwable) {
             AppLog.run("测速失败 ${node.title()}：${e.javaClass.simpleName} ${e.message?.take(160)}")
@@ -231,13 +234,14 @@ class Engine {
         capMB: Int,
         onLive: (LiveStats) -> Unit
     ): DoubleArray {
-        val connCount = connections.coerceIn(1, 8)
+        val connCount = connections.coerceIn(1, 16)
         val totalBytes = AtomicLong(0)
         val capBytes = capMB.toLong() * 1024 * 1024
         val deadline = System.currentTimeMillis() + durationSec * 1000L
         val pool = Executors.newFixedThreadPool(connCount)
         val errors = AtomicLong(0)
         val firstByteLogged = AtomicBoolean(false)
+        val finishedThreads = AtomicLong(0)
 
         repeat(connCount) {
             pool.execute {
@@ -283,6 +287,7 @@ class Engine {
                         }
                     }
                 }
+                finishedThreads.incrementAndGet()
             }
         }
 
@@ -295,7 +300,7 @@ class Engine {
         var bytesAt2s = -1L
         var lastLogSec = 0L
         while (System.currentTimeMillis() < deadline && totalBytes.get() < capBytes &&
-            !stopFlag.get()
+            !stopFlag.get() && finishedThreads.get() < connCount
         ) {
             Thread.sleep(500)
             val now = System.currentTimeMillis()
@@ -333,9 +338,13 @@ class Engine {
         }
         val stopReason = when {
             stopFlag.get() -> "用户停止"
-            totalBytes.get() >= capBytes -> "达到流量上限"
-            else -> "达到时长"
+            totalBytes.get() >= capBytes -> "达到流量上限 ${capMB}MB"
+            System.currentTimeMillis() >= deadline -> "达到时长 ${durationSec}秒"
+            finishedThreads.get() >= connCount && totalBytes.get() > 0 ->
+                "测速源文件下载完成（源站不再返回数据）"
+            else -> "连接结束"
         }
+        lastStopReason = stopReason
         AppLog.run("下载结束：$stopReason")
         // 先断开全部连接，再等下载线程真正退出，最后才允许停核心
         disconnectAll()
