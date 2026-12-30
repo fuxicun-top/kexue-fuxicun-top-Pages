@@ -1,6 +1,6 @@
-name: 小周节点测速 APP 打包发布
+name: 灏忓懆鑺傜偣娴嬮€?APP 鎵撳寘鍙戝竷
 
-# 只在 app 分支生效，不影响 main 的 Pages 部署与 test 分支
+# 鍙湪 app 鍒嗘敮鐢熸晥锛屼笉褰卞搷 main 鐨?Pages 閮ㄧ讲涓?test 鍒嗘敮
 on:
   push:
     branches: [app]
@@ -21,24 +21,26 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: 拉取 app 分支代码
+      - name: 鎷夊彇 app 鍒嗘敮浠ｇ爜
         uses: actions/checkout@v4
 
-      - name: 配置 JDK 17
+      - name: 閰嶇疆 JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: 配置 Android SDK
+      - name: 閰嶇疆 Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
-      - name: 配置 Gradle 8.7
+      - name: 閰嶇疆 Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: 下载 Xray 核心 AAR（固定版本并校验 SHA-256）
+      - name: 涓嬭浇 Xray 鏍稿績 AAR锛堝浐瀹氱増鏈苟鏍￠獙 SHA-256锛?
         run: |
           mkdir -p app/app/libs
           curl -fL --retry 3 -o app/app/libs/libv2ray.aar \
@@ -46,7 +48,7 @@ jobs:
           echo "6dd2e2a0d7a07713790b96109020667594db920153c5a0e924a7dbfa166330e0  app/app/libs/libv2ray.aar" | sha256sum -c -
           ls -la app/app/libs/
 
-      - name: 准备签名（优先正式 secret，无则临时签名并警告）
+      - name: 鍑嗗绛惧悕锛堜紭鍏堟寮?secret锛屾棤鍒欎复鏃剁鍚嶅苟璀﹀憡锛?
         id: signing
         env:
           APP_KEYSTORE_BASE64: ${{ secrets.APP_KEYSTORE_BASE64 }}
@@ -62,12 +64,12 @@ jobs:
               echo "APP_KEY_ALIAS=${SECRET_KEY_ALIAS:-xiaozhou}"
               echo "APP_KEY_PASSWORD=${SECRET_KEY_PASSWORD:-$SECRET_STORE_PASSWORD}"
             } >> "$GITHUB_ENV"
-            echo "mode=正式签名" >> "$GITHUB_OUTPUT"
-            echo "使用正式签名 secret"
+            echo "mode=姝ｅ紡绛惧悕" >> "$GITHUB_OUTPUT"
+            echo "浣跨敤姝ｅ紡绛惧悕 secret"
           else
-            # 未配置 secret 时生成一次性临时签名：本次 APK 可安装，
-            # 但下次构建签名不同，无法覆盖更新（需卸载重装）。
-            # 正式分发前请在仓库 Settings → Secrets 配置 APP_KEYSTORE_*。
+            # 鏈厤缃?secret 鏃剁敓鎴愪竴娆℃€т复鏃剁鍚嶏細鏈 APK 鍙畨瑁咃紝
+            # 浣嗕笅娆℃瀯寤虹鍚嶄笉鍚岋紝鏃犳硶瑕嗙洊鏇存柊锛堥渶鍗歌浇閲嶈锛夈€?
+            # 姝ｅ紡鍒嗗彂鍓嶈鍦ㄤ粨搴?Settings 鈫?Secrets 閰嶇疆 APP_KEYSTORE_*銆?
             keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.p12" -storetype PKCS12 \
               -alias xiaozhou -keyalg RSA -keysize 2048 -validity 36500 \
               -storepass xiaozhou-temp -keypass xiaozhou-temp \
@@ -78,17 +80,17 @@ jobs:
               echo "APP_KEY_ALIAS=xiaozhou"
               echo "APP_KEY_PASSWORD=xiaozhou-temp"
             } >> "$GITHUB_ENV"
-            echo "mode=临时签名（未配置 secret，无法覆盖更新）" >> "$GITHUB_OUTPUT"
-            echo "::warning::未配置 APP_KEYSTORE_BASE64 secret，本次为临时签名"
+            echo "mode=涓存椂绛惧悕锛堟湭閰嶇疆 secret锛屾棤娉曡鐩栨洿鏂帮級" >> "$GITHUB_OUTPUT"
+            echo "::warning::鏈厤缃?APP_KEYSTORE_BASE64 secret锛屾湰娆′负涓存椂绛惧悕"
           fi
 
-      - name: 单元测试 + 构建 Release APK
+      - name: 鍗曞厓娴嬭瘯 + 鏋勫缓 Release APK
         working-directory: app
         run: |
           set -o pipefail
           gradle :app:testDebugUnitTest :app:assembleRelease --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"
 
-      - name: 读取版本号并整理 APK
+      - name: 璇诲彇鐗堟湰鍙峰苟鏁寸悊 APK
         id: version
         run: |
           VERSION=$(grep -oP "appVersionName = '\K[^']+" app/app/build.gradle)
@@ -98,7 +100,7 @@ jobs:
           ls -la "xiaozhou-speedtest-v$VERSION.apk"
           sha256sum "xiaozhou-speedtest-v$VERSION.apk"
 
-      - name: 发布到 GitHub Release（tag app-v版本号）
+      - name: 鍙戝竷鍒?GitHub Release锛坱ag app-v鐗堟湰鍙凤級
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -106,38 +108,38 @@ jobs:
           TAG="app-v$VERSION"
           NOTES_FILE="$RUNNER_TEMP/notes.md"
           {
-            echo "## 小周节点测速 v$VERSION"
+            echo "## 灏忓懆鑺傜偣娴嬮€?v$VERSION"
             echo
-            cat app/RELEASE_NOTES.md 2>/dev/null || echo "节点下载测速安卓 APP，内嵌 Xray 核心。"
+            cat app/RELEASE_NOTES.md 2>/dev/null || echo "鑺傜偣涓嬭浇娴嬮€熷畨鍗?APP锛屽唴宓?Xray 鏍稿績銆?
             echo
-            echo "- 签名方式：${{ steps.signing.outputs.mode }}"
-            echo "- 核心：AndroidLibXrayLite v26.12.22（Xray-core v26.12.22）"
-            echo "- 架构：arm64-v8a，Android 7.0+"
-            echo "- 安装：下载 APK → 允许未知来源安装 → 导入订阅 → 选节点测速"
+            echo "- 绛惧悕鏂瑰紡锛?{{ steps.signing.outputs.mode }}"
+            echo "- 鏍稿績锛欰ndroidLibXrayLite v26.12.22锛圶ray-core v26.12.22锛?
+            echo "- 鏋舵瀯锛歛rm64-v8a锛孉ndroid 7.0+"
+            echo "- 瀹夎锛氫笅杞?APK 鈫?鍏佽鏈煡鏉ユ簮瀹夎 鈫?瀵煎叆璁㈤槄 鈫?閫夎妭鐐规祴閫?
           } > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "xiaozhou-speedtest-v$VERSION.apk" --clobber
             gh release edit "$TAG" --notes-file "$NOTES_FILE" --target "$GITHUB_SHA"
           else
             gh release create "$TAG" "xiaozhou-speedtest-v$VERSION.apk" \
-              --title "小周节点测速 v$VERSION" \
+              --title "灏忓懆鑺傜偣娴嬮€?v$VERSION" \
               --notes-file "$NOTES_FILE" \
               --target "$GITHUB_SHA"
           fi
           gh release view "$TAG" --json url,tagName
 
-      - name: 构建失败时开 Issue 附日志尾部
+      - name: 鏋勫缓澶辫触鏃跺紑 Issue 闄勬棩蹇楀熬閮?
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           {
-            echo "app 分支构建失败，提交 $GITHUB_SHA"
-            echo "运行链接：$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "app 鍒嗘敮鏋勫缓澶辫触锛屾彁浜?$GITHUB_SHA"
+            echo "杩愯閾炬帴锛?GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo
             echo '```'
-            tail -c 60000 "$RUNNER_TEMP/build.log" 2>/dev/null || echo "无构建日志（失败发生在构建前）"
+            tail -c 60000 "$RUNNER_TEMP/build.log" 2>/dev/null || echo "鏃犳瀯寤烘棩蹇楋紙澶辫触鍙戠敓鍦ㄦ瀯寤哄墠锛?
             echo '```'
           } > "$RUNNER_TEMP/failure.md"
-          gh issue create --title "[APP构建失败] $(date -u +%F' '%T) UTC $GITHUB_SHA" \
+          gh issue create --title "[APP鏋勫缓澶辫触] $(date -u +%F' '%T) UTC $GITHUB_SHA" \
             --body-file "$RUNNER_TEMP/failure.md" || true
