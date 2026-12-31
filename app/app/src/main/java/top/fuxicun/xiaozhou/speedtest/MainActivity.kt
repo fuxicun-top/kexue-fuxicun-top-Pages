@@ -188,6 +188,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         stopRequested = true
         engine.stop()
         connectivity.stop()
@@ -210,6 +211,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun acquireWakeLock() {
+        releaseWakeLock()
         runCatching {
             val pm = getSystemService(PowerManager::class.java)
             wakeLock = pm.newWakeLock(
@@ -341,7 +343,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 14f
             cornerRadius = dp(12)
             noClip()
-            minHeight = dp(44)
+            minHeight = dp(48)
             if (danger) {
                 val red = color(com.google.android.material.R.attr.colorError)
                 setTextColor(red)
@@ -670,6 +672,9 @@ class MainActivity : AppCompatActivity() {
         content.addView(primaryButton("添加订阅并拉取节点") {
             val url = subUrlEdit.text.toString().trim()
             if (url.isBlank()) { toast("先填订阅链接"); return@primaryButton }
+            if (!url.startsWith("https://") && !url.startsWith("http://")) {
+                toast("订阅链接要以 https:// 开头"); return@primaryButton
+            }
             val name = subNameEdit.text.toString().trim()
                 .ifBlank { "订阅${subscriptions.size + 1}" }
             val sub = Subscription(id = Parsers.newId(), name = name, url = url)
@@ -691,7 +696,11 @@ class MainActivity : AppCompatActivity() {
             val result = Parsers.parseAny(text, "手动导入")
             val added = mergeNodes(result.nodes)
             pasteEdit.setText("")
-            toast("导入 $added 个节点（${result.format}），重复跳过 ${result.nodes.size - added}，失败 ${result.failed} 行")
+            if (result.nodes.isEmpty()) {
+                toast("没解析到节点，检查粘贴内容是不是节点链接或订阅文本")
+            } else {
+                toast("导入 $added 个节点（${result.format}），重复跳过 ${result.nodes.size - added}，失败 ${result.failed} 行")
+            }
             refreshNodes()
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6)) } })
@@ -830,11 +839,16 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(20), dp(28), dp(20), dp(28))
-                addView(bodyText("暂无节点", 17f).apply {
+                addView(bodyText(
+                    if (nodes.isEmpty()) "暂无节点" else "筛选无结果", 17f
+                ).apply {
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                     gravity = Gravity.CENTER
                 })
-                addView(hint("在上方添加订阅链接或粘贴节点链接导入").apply {
+                addView(hint(
+                    if (nodes.isEmpty()) "在上方添加订阅链接或粘贴节点链接导入"
+                    else "当前筛选/搜索没有节点，清空搜索或改筛选条件"
+                ).apply {
                     gravity = Gravity.CENTER
                 })
             }))
@@ -915,10 +929,20 @@ class MainActivity : AppCompatActivity() {
                     startSingleTest()
                 },
                 textButton("删除", danger = true) {
-                    nodes.remove(node)
-                    selectedIds.remove(node.id)
-                    store.nodes = nodes
-                    refreshNodes()
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("删除节点？")
+                        .setMessage("「${node.title()}」将从列表移除，测速历史不受影响。")
+                        .setPositiveButton("删除") { _, _ ->
+                            nodes.remove(node)
+                            selectedIds.remove(node.id)
+                            if (currentNodeId == node.id) {
+                                currentNodeId = nodes.firstOrNull()?.id ?: ""
+                            }
+                            store.nodes = nodes
+                            refreshNodes(); refreshCurrentNode()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
                 }
             ))
             val nodeCard = card(inner)
@@ -983,9 +1007,16 @@ class MainActivity : AppCompatActivity() {
             inner.addView(row(
                 tonalButton("刷新订阅") { fetchSubscription(sub) },
                 textButton("删除订阅", danger = true) {
-                    subscriptions.remove(sub)
-                    store.subscriptions = subscriptions
-                    refreshSubscriptions()
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("删除订阅？")
+                        .setMessage("「${sub.name}」订阅记录将删除，已导入的节点保留在列表里。")
+                        .setPositiveButton("删除") { _, _ ->
+                            subscriptions.remove(sub)
+                            store.subscriptions = subscriptions
+                            refreshSubscriptions()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
                 }
             ))
             subListLayout.addView(card(inner))
@@ -1005,10 +1036,18 @@ class MainActivity : AppCompatActivity() {
                 conn.readTimeout = 15000
                 conn.useCaches = false
                 conn.setRequestProperty("User-Agent", "xiaozhou-speedtest/1.0")
-                val text = conn.inputStream.use {
-                    String(it.readBytes(), Charsets.UTF_8)
+                if (conn.responseCode !in 200..299) {
+                    throw IllegalStateException("服务器返回 HTTP ${conn.responseCode}")
                 }
+                val bytes = conn.inputStream.use { it.readBytes() }
+                if (bytes.size > 5 * 1024 * 1024) {
+                    throw IllegalStateException("订阅内容过大（超过 5MB），已停止导入")
+                }
+                val text = String(bytes, Charsets.UTF_8)
                 val result = Parsers.parseAny(text, sub.name)
+                if (result.nodes.isEmpty()) {
+                    throw IllegalStateException("订阅里没解析到节点，旧节点已保留")
+                }
                 mainHandler.post {
                     fetchingSubs.remove(sub.id)
                     nodes.removeAll { it.source == sub.name }
@@ -1018,6 +1057,12 @@ class MainActivity : AppCompatActivity() {
                     sub.nodeCount = nodes.count { it.source == sub.name }
                     sub.dupCount = (result.nodes.size - sub.nodeCount).coerceAtLeast(0)
                     store.subscriptions = subscriptions
+                    // 清理失效选中与当前节点（刷新后节点 id 会变）
+                    val validIds = nodes.map { it.id }.toSet()
+                    selectedIds.retainAll(validIds)
+                    if (currentNodeId !in validIds) {
+                        currentNodeId = nodes.firstOrNull()?.id ?: ""
+                    }
                     refreshSubscriptions(); refreshNodes(); refreshCurrentNode()
                     toast("订阅「${sub.name}」拉取完成：共 ${result.nodes.size} 条，实际 ${sub.nodeCount} 个节点" +
                         (if (sub.dupCount > 0) "，${sub.dupCount} 条重复已合并" else "") +
@@ -1251,13 +1296,25 @@ class MainActivity : AppCompatActivity() {
         ))
 
         content.addView(sectionTitle("测速设置"))
-        content.addView(bodyText("测速源"))
         sourceSpinner = spinner(
-            listOf("Cloudflare", "东京 LibreSpeed", "自定义 URL"), settings.sourceIndex
+            listOf("测速源·Cloudflare", "测速源·东京 LibreSpeed", "测速源·自定义 URL"),
+            settings.sourceIndex
         )
         content.addView(sourceSpinner)
         val (customLayout, customUrlEdit) =
             input("自定义测速文件 URL（https://…）", settings.customUrl)
+        customLayout.visibility =
+            if (settings.sourceIndex == 2) View.VISIBLE else View.GONE
+        sourceSpinner.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: AdapterView<*>?, view: View?, position: Int, id: Long
+                ) {
+                    customLayout.visibility =
+                        if (position == 2) View.VISIBLE else View.GONE
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
         content.addView(customLayout)
         customUrlEdit.setOnFocusChangeListener { _, hasFocus ->
             if (!hasFocus) {
@@ -1338,6 +1395,10 @@ class MainActivity : AppCompatActivity() {
             settings.connections = rawConn.coerceIn(1, 16)
             settings.capMB =
                 capEdit.text.toString().toIntOrNull()?.coerceIn(10, 10000) ?: 200
+            // 把实际生效值回写输入框，空/0/超大不再悄悄变数
+            durationEdit.setText(settings.durationSec.toString())
+            connectionsEdit.setText(settings.connections.toString())
+            capEdit.setText(settings.capMB.toString())
             store.settings = settings
             Triple(settings.durationSec, settings.connections, settings.capMB)
         }
@@ -1409,9 +1470,12 @@ class MainActivity : AppCompatActivity() {
         testing = true
         stopRequested = false
         val source = Sources.byIndex(settings.sourceIndex, settings.customUrl)
-        if (settings.sourceIndex == 2 && settings.customUrl.isBlank()) {
+        if (settings.sourceIndex == 2 &&
+            !settings.customUrl.startsWith("https://") &&
+            !settings.customUrl.startsWith("http://")
+        ) {
             testing = false
-            toast("先填自定义测速 URL")
+            toast("先填自定义测速 URL（https:// 开头）")
             return
         }
         resultText.text = "测速中 …"
@@ -1474,7 +1538,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         )
                         val record = HistoryRecord(
-                            id = System.currentTimeMillis() + round,
+                            id = System.nanoTime() + round,
                             time = System.currentTimeMillis(),
                             nodeName = node.title(), address = node.address, port = node.port,
                             protocol = node.protocol, network = node.network, sni = node.sni,
@@ -1623,8 +1687,13 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
                 setPadding(dp(20), dp(28), dp(20), dp(28))
-                addView(bodyText("暂无记录", 16f).apply { gravity = Gravity.CENTER })
-                addView(hint("测速完成后结果会出现在这里").apply {
+                addView(bodyText(
+                    if (keyword.isBlank()) "暂无记录" else "筛选无结果", 16f
+                ).apply { gravity = Gravity.CENTER })
+                addView(hint(
+                    if (keyword.isBlank()) "测速完成后结果会出现在这里"
+                    else "换个关键词，或清空筛选看全部历史"
+                ).apply {
                     gravity = Gravity.CENTER
                 })
             }))
@@ -1672,8 +1741,11 @@ class MainActivity : AppCompatActivity() {
                 batchConnections.text.toString().toIntOrNull()?.coerceIn(1, 16) ?: 4
             settings.batchCapMB =
                 batchCap.text.toString().toIntOrNull()?.coerceIn(10, 2000) ?: 50
+            batchDuration.setText(settings.batchDurationSec.toString())
+            batchConnections.setText(settings.batchConnections.toString())
+            batchCap.setText(settings.batchCapMB.toString())
             store.settings = settings
-            toast("已保存")
+            toast("已保存（时长3-120秒/连接1-16/上限10-2000MB）")
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(4), dp(6), dp(4), dp(6)) } })
 
@@ -1681,14 +1753,16 @@ class MainActivity : AppCompatActivity() {
         content.addView(hint("真连接并发数（单核心多出站并发，默认 16；网络差可调小，机器强可调大，上限 32）。"))
         val (ccLayout, concurrencyInput) =
             paramInput("真连接并发数", settings.connectivityConcurrency.toString())
-        content.addView(row(ccLayout))
-        content.addView(tonalButton("保存并发数") {
-            settings.connectivityConcurrency =
-                concurrencyInput.text.toString().toIntOrNull()?.coerceIn(1, 32) ?: 16
-            store.settings = settings
-            toast("已保存，真连接并发 ${settings.connectivityConcurrency}")
-        }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-            setMargins(dp(4), dp(6), dp(4), dp(6)) } })
+        content.addView(row(
+            ccLayout,
+            tonalButton("保存并发数") {
+                settings.connectivityConcurrency =
+                    concurrencyInput.text.toString().toIntOrNull()?.coerceIn(1, 32) ?: 16
+                concurrencyInput.setText(settings.connectivityConcurrency.toString())
+                store.settings = settings
+                toast("已保存，真连接并发 ${settings.connectivityConcurrency}")
+            }.apply { minHeight = dp(52) }
+        ))
 
         content.addView(sectionTitle("更新"))
         val autoUpdateSwitch = SwitchMaterial(this).apply {
@@ -1805,7 +1879,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage(
                 "当前 v${Updater.currentVersion(this)}，新版 v${info.version}" +
                     (if (info.apkSize > 0) "（${info.apkSize / 1048576} MB）" else "") +
-                    "\n\n${info.notes.take(800)}"
+                    "\n\n${info.notes.replace(Regex("^#+\\s*", RegexOption.MULTILINE), "").take(800)}"
             )
             .setPositiveButton("下载并安装") { _, _ -> downloadAndInstall(info) }
             .setNegativeButton("以后再说", null)
