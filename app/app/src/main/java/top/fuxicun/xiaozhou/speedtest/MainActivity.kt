@@ -15,7 +15,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +25,7 @@ import android.view.animation.AlphaAnimation
 import android.view.animation.TranslateAnimation
 import android.view.animation.AnimationSet
 import android.view.animation.DecelerateInterpolator
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -84,7 +87,7 @@ class MainActivity : AppCompatActivity() {
 
     // 节点页
     private lateinit var nodeListLayout: LinearLayout
-    private lateinit var searchEdit: TextInputEditText
+    private lateinit var searchEdit: EditText
     private lateinit var protocolSpinner: Spinner
     private lateinit var networkSpinner: Spinner
     private lateinit var sortSpinner: Spinner
@@ -453,7 +456,7 @@ class MainActivity : AppCompatActivity() {
                 v.maxLines = 1
                 v.ellipsize = android.text.TextUtils.TruncateAt.END
                 v.setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
-                v.setPadding(dp(14), dp(12), dp(36), dp(12))
+                v.setPadding(dp(10), dp(12), dp(30), dp(12))
                 return v
             }
             override fun getDropDownView(
@@ -511,7 +514,7 @@ class MainActivity : AppCompatActivity() {
         isFillViewport = true
         addView(content.apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(4), dp(14), dp(28))
+            setPadding(dp(14), dp(12), dp(14), dp(28))
         })
     }
 
@@ -597,7 +600,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(8), dp(14), dp(8))
             setBackgroundColor(color(com.google.android.material.R.attr.colorSurface))
-            elevation = dp(4).toFloat()
+            elevation = dp(1).toFloat()
         }
         bar.addView(row(
             primaryButton("批量测试连接") { startConnectivity(selectedOnly = false) }
@@ -636,7 +639,7 @@ class MainActivity : AppCompatActivity() {
         quickRow.addView(Chip(this).apply {
             text = "只看通的"
             isCheckable = true
-            chipMinHeight = dp(40).toFloat()
+            chipMinHeight = dp(48).toFloat()
             setOnCheckedChangeListener { _, checked ->
                 onlyOkFilter = checked
                 refreshNodes()
@@ -647,12 +650,12 @@ class MainActivity : AppCompatActivity() {
             ok.forEach { selectedIds.add(it.id) }
             toast("已选中 ${ok.size} 个连通节点")
             refreshNodes()
-        }.apply { minHeight = dp(44) })
+        }.apply { minHeight = dp(48) })
         quickRow.addView(tonalButton("按延迟排序") {
             if (::sortSpinner.isInitialized) sortSpinner.setSelection(1)
             refreshNodes()
             toast("已按真连接延迟排序")
-        }.apply { minHeight = dp(44) })
+        }.apply { minHeight = dp(48) })
         bar.addView(quickRow)
         return bar
     }
@@ -697,33 +700,70 @@ class MainActivity : AppCompatActivity() {
         nodeCountText = hint("")
         content.addView(nodeCountText)
 
-        val (searchLayout, search) = input("搜索名称 / address / SNI")
-        searchEdit = search
-        searchLayout.startIconDrawable = getDrawable(R.drawable.ic_search)
-        searchLayout.isStartIconVisible = true
-        content.addView(searchLayout)
-        val filterRow = row(
-            spinner(listOf("全部协议", "VLESS", "Trojan", "SS", "VMess", "WireGuard", "SOCKS", "HTTP"))
-                .also { protocolSpinner = it },
-            spinner(listOf("全部传输", "WS", "XHTTP", "gRPC", "TCP", "UDP"))
-                .also { networkSpinner = it }
-        )
-        protocolSpinner.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        networkSpinner.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) }
-        content.addView(filterRow)
-        sortSpinner = spinner(listOf("按导入顺序", "按延迟（真连接）", "按上次稳定速度", "按名称"))
-        content.addView(sortSpinner)
-
+        // 搜索一行（搜索框+全选+清空），筛选一行（协议/传输/排序三等分），选中即时生效
+        val searchBox = EditText(this).apply {
+            hint = "搜索名称 / address / SNI"
+            textSize = 15f
+            maxLines = 1
+            minHeight = dp(52)
+            setPadding(dp(14), dp(10), dp(10), dp(10))
+            setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
+            setHintTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(color(com.google.android.material.R.attr.colorSurface))
+                setStroke(dp(1), color(com.google.android.material.R.attr.colorOutline))
+            }
+            val icon = getDrawable(R.drawable.ic_search)
+            if (icon != null) {
+                icon.setBounds(0, 0, dp(20), dp(20))
+                setCompoundDrawables(icon, null, null, null)
+                compoundDrawablePadding = dp(8)
+            }
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1.6f).apply {
+                setMargins(dp(4), dp(6), dp(4), dp(6))
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+                override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {
+                    refreshNodes()
+                }
+                override fun afterTextChanged(e: Editable?) {}
+            })
+        }
+        searchEdit = searchBox
         content.addView(row(
-            tonalButton("应用筛选") { refreshNodes() },
+            searchBox,
             tonalButton("全选当前") {
                 filteredNodes().forEach { selectedIds.add(it.id) }
                 refreshNodes()
-            },
+            }.apply { minHeight = dp(52) },
             tonalButton("清空选择") {
                 selectedIds.clear(); refreshNodes()
-            }
+            }.apply { minHeight = dp(52) }
         ))
+        val filterRow = row(
+            spinner(listOf("协议·全部", "VLESS", "Trojan", "SS", "VMess", "WireGuard", "SOCKS", "HTTP"))
+                .also { protocolSpinner = it },
+            spinner(listOf("传输·全部", "WS", "XHTTP", "gRPC", "TCP", "UDP"))
+                .also { networkSpinner = it },
+            spinner(listOf("排序·导入", "排序·延迟", "排序·速度", "排序·名称"))
+                .also { sortSpinner = it }
+        )
+        listOf(protocolSpinner, networkSpinner, sortSpinner).forEach { sp ->
+            sp.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(4), dp(6), dp(4), dp(6))
+            }
+            sp.minimumHeight = dp(52)
+            // 下拉选中即时筛选，不再需要「应用筛选」按钮
+            sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: AdapterView<*>?, view: View?, position: Int, id: Long
+                ) { refreshNodes() }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        content.addView(filterRow)
         nodeListLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(nodeListLayout)
         content.addView(textButton("删除全部节点", danger = true) {
@@ -1236,14 +1276,17 @@ class MainActivity : AppCompatActivity() {
         // 一行三等分排完，不再两行
         content.addView(row(durationLayout, connectionsLayout, capLayout))
 
-        content.addView(bodyText("TLS 分片"))
+        // TLS 分片 + ECH 一行两等分，标签写进选项里
         fragmentSpinner = spinner(
-            listOf("自动（按订阅 fragment 参数）", "强制开", "强制关"), settings.fragmentMode
+            listOf("分片·自动", "分片·强制开", "分片·强制关"), settings.fragmentMode
         )
-        content.addView(fragmentSpinner)
-        content.addView(bodyText("ECH"))
-        echSpinner = spinner(listOf("按订阅", "强制关"), settings.echMode)
-        content.addView(echSpinner)
+        echSpinner = spinner(listOf("ECH·按订阅", "ECH·强制关"), settings.echMode)
+        listOf(fragmentSpinner, echSpinner).forEach { sp ->
+            sp.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(4), dp(6), dp(4), dp(6))
+            }
+        }
+        content.addView(row(fragmentSpinner, echSpinner))
 
         content.addView(sectionTitle("结果"))
         resultText = bodyText("暂无结果", 14f)
@@ -1526,9 +1569,18 @@ class MainActivity : AppCompatActivity() {
         content.addView(sectionTitle("测速历史"))
         val (filterLayout, filter) = input("按 address / 节点名筛选")
         historyFilterEdit = filter
-        content.addView(filterLayout)
+        filterLayout.layoutParams = LinearLayout.LayoutParams(0, -2, 1.6f).apply {
+            setMargins(dp(4), dp(6), dp(4), dp(6))
+        }
+        filter.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {
+                refreshHistory()
+            }
+            override fun afterTextChanged(e: Editable?) {}
+        })
         content.addView(row(
-            tonalButton("筛选") { refreshHistory() },
+            filterLayout,
             tonalButton("清空历史") {
                 MaterialAlertDialogBuilder(this)
                     .setTitle("清空全部测速历史？")
@@ -1695,15 +1747,16 @@ class MainActivity : AppCompatActivity() {
                 if (AppLog.hasCrash()) "（检测到崩溃日志）" else ""
         ))
         content.addView(row(
-            tonalButton("运行日志") { showLogDialog("运行日志", AppLog.readRun()) },
+            tonalButton("运行日志") { showLogDialog("运行日志", AppLog.readRun()) }
+                .apply { minHeight = dp(48) },
             tonalButton("崩溃日志") { showLogDialog("崩溃日志", AppLog.readCrash()) }
-        ))
-        content.addView(row(
-            tonalButton("复制日志") { copyToClipboard(AppLog.readCrash()) },
+                .apply { minHeight = dp(48) },
+            tonalButton("复制日志") { copyToClipboard(AppLog.readCrash()) }
+                .apply { minHeight = dp(48) },
             tonalButton("清空日志") {
                 AppLog.clearAll()
                 toast("日志已清空")
-            }
+            }.apply { minHeight = dp(48) }
         ))
 
         content.addView(sectionTitle("关于"))

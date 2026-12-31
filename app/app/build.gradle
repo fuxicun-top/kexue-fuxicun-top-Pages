@@ -4,8 +4,8 @@ plugins {
 }
 
 // 版本号与 GitHub Release tag 严格对应：tag = app-v<versionName>
-def appVersionName = '1.0.7'
-def appVersionCode = 10007
+def appVersionName = '1.0.8'
+def appVersionCode = 10008
 
 android {
     namespace 'top.fuxicun.xiaozhou.speedtest'
